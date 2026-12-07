@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
-  PLANETS, SUN, MOON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
+  PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
 } from './bodies.js';
 import { planetTexture, saturnRingTexture, glowTexture } from './textures.js';
@@ -115,6 +115,7 @@ const SURFACES = {
   uranus: { file: 'uranus.jpg' },
   neptune: { file: 'neptune.jpg' },
   moon: { file: 'moon.jpg', bump: 4 },
+  pluto: { file: 'pluto.jpg', bump: 2 },
 };
 const ATMOSPHERES = {
   venus: { color: 0xffe2a8, power: 2.2, strength: 1.0, sunset: 0xffb060 },
@@ -124,6 +125,7 @@ const ATMOSPHERES = {
   saturn: { color: 0xfff0c8, power: 5.0, strength: 0.28, sunset: 0xfff0c8 },
   uranus: { color: 0xb8faff, power: 3.5, strength: 0.6, sunset: 0xb8faff },
   neptune: { color: 0x6aa0ff, power: 3.5, strength: 0.7, sunset: 0x6aa0ff },
+  pluto: { color: 0x8fb4ff, power: 3.0, strength: 0.7, sunset: 0x8fb4ff }, // New Horizons' blue haze
 };
 
 function surfaceMaterial(id) {
@@ -192,6 +194,29 @@ for (const p of PLANETS) {
   bodies.push(body);
   system.add(holder);
   if (p.id === 'saturn') saturnBody = body;
+
+  if (p.id === 'pluto') {
+    // Charon rides on Pluto's spin: the pair are tidally locked face to face.
+    const cr = displayRadius(CHARON.radiusKm);
+    const charon = new THREE.Mesh(new THREE.SphereGeometry(cr, 48, 24), surfaceMaterial('charon'));
+    charon.position.x = 0.008;
+    charon.rotation.y = Math.PI;
+    mesh.add(charon);
+    const charonPick = new THREE.Mesh(pickGeometry);
+    charonPick.scale.setScalar(0.006);
+    charonPick.visible = false;
+    charon.add(charonPick);
+    const charonBody = { kind: 'moon', data: CHARON, holder: charon, radius: cr, au: 0 };
+    charonPick.userData.body = charonBody;
+    pickMeshes.push(charonPick);
+    bodies.push(charonBody);
+    const orbit = new THREE.LineLoop(
+      new THREE.BufferGeometry().setFromPoints(Array.from({ length: 64 }, (_, i) =>
+        new THREE.Vector3(Math.cos(i / 64 * Math.PI * 2) * 0.008, 0, Math.sin(i / 64 * Math.PI * 2) * 0.008))),
+      new THREE.LineBasicMaterial({ color: 0x888888, transparent: true, opacity: 0.35, depthWrite: false, toneMapped: false }),
+    );
+    tilt.add(orbit);
+  }
 
   if (p.id === 'earth') {
     earthBody = body;
@@ -364,7 +389,7 @@ function infoLines(b) {
     return [title, type, stat('Diameter: 1,392,700 km (109 Earths)'), stat('Surface: ~5,500 °C'), stat('Age: ~4.6 billion years'), fact];
   }
   if (b.kind === 'moon') {
-    return [title, type, stat('Distance from Earth: 384,400 km'), stat(`Orbit: ${d.periodDays} days`), stat(`Diameter: ${fmtInt(d.radiusKm * 2)} km`), fact];
+    return [title, type, stat(d.orbit), stat(`Orbit: ${d.periodDays} days`), stat(`Diameter: ${fmtInt(d.radiusKm * 2)} km`), fact];
   }
   const dayH = Math.abs(d.dayHours);
   const day = dayH > 48 ? `${(dayH / 24).toFixed(0)} Earth days` : `${dayH.toFixed(1)} hours`;

@@ -140,6 +140,16 @@ const painters = {
     const spot = Math.hypot((lat + 0.35) / 0.08, dl / 0.18);
     return mix(c, [20, 34, 100], (1 - sstep(0.6, 1, spot)) * 0.8);
   },
+  pluto: (x, y, z, lat) => {
+    const n = fbm(x * 2.5, y * 2.5, z * 2.5, 5, 111);
+    const dark = sstep(0.55, 0.65, fbm(x * 1.2, y * 1.2, z * 1.2, 4, 112)) * (1 - sstep(0.1, 0.5, Math.abs(lat + 0.1)));
+    return mix(mix([200, 178, 158], [236, 222, 206], n), [110, 50, 36], dark * 0.8);
+  },
+  charon: (x, y, z, lat) => {
+    const n = fbm(x * 3, y * 3, z * 3, 5, 121);
+    const pole = sstep(1.0, 1.3, lat);
+    return mix(mix([120, 118, 116], [176, 172, 168], n), [120, 72, 56], pole * 0.8);
+  },
   moon: (x, y, z) => {
     const maria = sstep(0.5, 0.6, fbm(x * 1.4, y * 1.4, z * 1.4, 4, 101));
     const n = fbm(x * 6, y * 6, z * 6, 4, 102);

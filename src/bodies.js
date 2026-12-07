@@ -33,6 +33,8 @@ const ELEMENTS = {
             [-0.00196176, -0.00004397, -0.00242939, 428.48202785, 0.40805281, 0.04240589]],
   neptune: [[30.06992276, 0.00859048, 1.77004347, -55.12002969, 44.96476227, 131.78422574],
             [0.00026291, 0.00005105, 0.00035372, 218.45945325, -0.32241464, -0.01262724]],
+  pluto:   [[39.48211675, 0.2488273, 17.14001206, 238.92903833, 224.06891629, 110.30393684],
+            [-0.00031596, 0.0000517, 0.00004818, 145.20780515, -0.04062942, -0.01183482]],
 };
 
 export const PLANETS = [
@@ -60,6 +62,9 @@ export const PLANETS = [
   { id: 'neptune', name: 'Neptune', radiusKm: 24622, tilt: 28.32, dayHours: 16.11, color: 0x4f76e0,
     type: 'Ice giant', periodDays: 60182, moons: 16,
     fact: 'Fastest winds in the solar system: over 2,000 km/h.' },
+  { id: 'pluto', name: 'Pluto', radiusKm: 1188, tilt: 122.53, dayHours: -153.29, color: 0xd9bfa0,
+    type: 'Dwarf planet', periodDays: 90560, moons: 5,
+    fact: 'Its bright \u201Cheart\u201D is a glacier of frozen nitrogen 1,000 km wide.' },
 ];
 
 export const SUN = {
@@ -69,7 +74,13 @@ export const SUN = {
 
 export const MOON = {
   id: 'moon', name: 'The Moon', radiusKm: 1737, type: 'Natural satellite of Earth',
-  periodDays: 27.32, fact: 'Always shows the same face to Earth.',
+  periodDays: 27.32, orbit: 'Distance from Earth: 384,400 km', fact: 'Always shows the same face to Earth.',
+};
+
+export const CHARON = {
+  id: 'charon', name: 'Charon', radiusKm: 606, type: 'Largest moon of Pluto',
+  periodDays: 6.39, orbit: 'Distance from Pluto: 19,600 km',
+  fact: 'Pluto and Charon are locked face to face, orbiting a point between them.',
 };
 
 function solveKepler(M, e) {
@@ -147,4 +158,4 @@ export function compress(v) {
   return v;
 }
 
-export const SYSTEM_RADIUS = displayDistance(30.5);
+export const SYSTEM_RADIUS = displayDistance(40);
