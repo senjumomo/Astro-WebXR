@@ -16,10 +16,10 @@ function roundRect(ctx, x, y, w, h, r) {
 }
 
 class CanvasPlane {
-  constructor(widthM, heightM) {
+  constructor(widthM, heightM, pxPerM = PX_PER_M) {
     this.canvas = document.createElement('canvas');
-    this.canvas.width = Math.round(widthM * PX_PER_M);
-    this.canvas.height = Math.round(heightM * PX_PER_M);
+    this.canvas.width = Math.round(widthM * pxPerM);
+    this.canvas.height = Math.round(heightM * pxPerM);
     this.ctx = this.canvas.getContext('2d');
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
@@ -155,4 +155,81 @@ export function makeLabel(text, color = '#ffffff') {
   sprite.scale.set(h * canvas.width / canvas.height, h, 1);
   sprite.center.set(0.5, 0);
   return sprite;
+}
+
+// A scene card for the picker: thumbnail, title and a one-line blurb.
+export class Card extends CanvasPlane {
+  constructor({ title, blurb, accent = '#ffb347', thumb }, action, widthM = 0.1, heightM = 0.066) {
+    super(widthM, heightM, 4000);
+    this.title = title;
+    this.blurb = blurb;
+    this.accent = accent;
+    this.thumb = null;
+    this.action = action;
+    this.hovered = false;
+    this.active = false;
+    this.flash = 0;
+    this.mesh.userData.button = this;
+    if (typeof thumb === 'function') {
+      this.thumb = document.createElement('canvas');
+      this.thumb.width = 400; this.thumb.height = 260;
+      thumb(this.thumb.getContext('2d'), 400, 260);
+    } else if (thumb) {
+      const img = new Image();
+      img.onload = () => { this.thumb = img; this.draw(); };
+      img.src = thumb;
+    }
+    this.draw();
+  }
+  set(props) {
+    let dirty = false;
+    for (const k in props) if (this[k] !== props[k]) { this[k] = props[k]; dirty = true; }
+    if (dirty) this.draw();
+  }
+  draw() {
+    const { ctx, canvas } = this;
+    const w = canvas.width, h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.save();
+    roundRect(ctx, 4, 4, w - 8, h - 8, h * 0.1);
+    ctx.clip();
+    ctx.fillStyle = '#0c0f1c';
+    ctx.fillRect(0, 0, w, h);
+    if (this.thumb) {
+      const iw = this.thumb.width, ih = this.thumb.height;
+      const k = Math.max(w / iw, h / ih);
+      ctx.drawImage(this.thumb, (w - iw * k) / 2, (h - ih * k) / 2, iw * k, ih * k);
+    }
+    const g = ctx.createLinearGradient(0, h * 0.35, 0, h);
+    g.addColorStop(0, 'rgba(6,8,16,0)');
+    g.addColorStop(1, 'rgba(6,8,16,0.92)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    if (this.flash > 0) { ctx.fillStyle = 'rgba(255,214,120,0.35)'; ctx.fillRect(0, 0, w, h); }
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = `700 ${Math.round(h * 0.15)}px ${FONT}`;
+    ctx.fillText(this.title, w * 0.06, h * 0.78);
+    ctx.font = `500 ${Math.round(h * 0.095)}px ${FONT}`;
+    ctx.fillStyle = 'rgba(220,228,246,0.85)';
+    ctx.fillText(this.blurb, w * 0.06, h * 0.92);
+    ctx.restore();
+    roundRect(ctx, 4, 4, w - 8, h - 8, h * 0.1);
+    ctx.lineWidth = this.active || this.hovered ? 10 : 4;
+    ctx.strokeStyle = this.active ? this.accent : this.hovered ? 'rgba(255,255,255,0.9)' : 'rgba(255,255,255,0.22)';
+    ctx.stroke();
+    this.commit();
+  }
+  press() {
+    this.flash = 0.15;
+    this.draw();
+    this.action();
+  }
+  update(dt) {
+    if (this.flash > 0) {
+      this.flash -= dt;
+      if (this.flash <= 0) this.draw();
+    }
+  }
 }

@@ -1,8 +1,16 @@
 # Astro WebXR
 
-A god's-eye view of the solar system, floating in your room. Built for
+A god's-eye view of the cosmos, floating in your room. Built for
 **Meta Quest 3 mixed reality** with WebXR and Three.js.
 
+- **Six scenes:** press **Scenes** on the floating panel (it opens by itself when you enter MR) and pick one:
+  - **Solar System:** the planets where they are today.
+  - **Earth & Moon:** a big globe with live day and night, the real Moon phase, and real-time rotation.
+  - **Milky Way:** about 140,000 stars in four spiral arms, with dust lanes and star-forming regions, and a "you are here" marker.
+  - **Carina Nebula:** JWST's Cosmic Cliffs, turned into a 3D cloud of glowing particles you can lean into.
+  - **Pillars of Creation:** the Eagle Nebula's pillars, from JWST, also in 3D.
+  - **Black Hole:** a spinning accretion disk with Doppler beaming, gravitationally lensed light and the photon ring.
+  Glowing hotspots in each scene open info cards.
 - **Passthrough MR:** the Sun and planets hover at table height in front of you, so you look down on the whole system.
 - **Pluto too:** with its tilted, eccentric orbit that dips inside Neptune's, its blue haze, and Charon locked face to face with it.
 - **Real positions:** planets are placed with JPL's Keplerian orbital elements, so "Today" shows where they actually are. The Moon's phase is correct too.
@@ -26,7 +34,8 @@ Mercury and Neptune fit on the same tabletop, roughly 1 m across.
 | Grow / shrink | Thumbstick up / down | Two-hand pinch |
 | Toggle labels / pause | A or X / B or Y | Panel buttons |
 
-The floating panel (lower-left) has Slower, Pause, Faster, Today, Labels, Orbits and Recenter.
+The floating panel (lower-left) has Slower, Pause, Faster, Today, Scenes, Labels, Guides and Recenter.
+On the landing page you can also pick the starting scene, or link straight to one with `?scene=carina` (`solar`, `earth`, `galaxy`, `carina`, `pillars`, `blackhole`).
 On desktop: drag to orbit, scroll to zoom, click to select.
 
 ## Running it
@@ -55,6 +64,7 @@ src/main.js       scene, XR session, input, UI, frame loop
 src/bodies.js     planet data, orbital mechanics, display scale
 src/materials.js  texture loading, Sun/corona, atmosphere, Earth and Saturn shaders
 src/textures.js   procedural placeholder textures
+src/scenes/       Earth, Milky Way, nebula and black-hole scenes
 assets/textures/  photographic planet maps
 src/ui.js         canvas-texture buttons, panels and labels
 vendor/three/     Three.js r187 (MIT)
@@ -69,6 +79,10 @@ recompressed for this app, and the Earth specular map was inverted into a roughn
 
 Pluto's map is NASA/JHUAPL/SwRI's New Horizons global colour map (PIA11707, public domain).
 New Horizons never saw Pluto's southern third, so that area is filled with mirrored northern terrain.
+
+The Carina Nebula and Pillars of Creation images are from NASA, ESA, CSA and STScI
+(ESA/Webb weic2205a and weic2216b), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+They were downscaled, and their 3D depth is an artistic estimate, not measured data.
 
 ## Releasing an update
 

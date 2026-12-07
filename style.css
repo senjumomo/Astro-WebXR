@@ -43,3 +43,11 @@ dd { margin: 0; color: #a9b2cc; }
 #credit { position: fixed; right: 12px; bottom: 8px; margin: 0; font-size: 11px; color: #5d6683; }
 #credit a { color: #7f8bb0; }
 #build { margin: 4px 0 0; font-size: 11px; color: #4f5874; }
+
+#scene-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 14px; }
+#scene-chips button {
+  padding: 6px 10px; border-radius: 999px; cursor: pointer; font: 500 12px system-ui, sans-serif;
+  background: rgba(255,255,255,0.06); color: #c7cfe6; border: 1px solid rgba(255,255,255,0.14);
+}
+#scene-chips button:hover { background: rgba(255,255,255,0.12); }
+#scene-chips button.active { background: rgba(255,179,71,0.18); color: #ffd27a; border-color: rgba(255,179,71,0.6); }

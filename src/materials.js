@@ -28,12 +28,24 @@ export function setMaxAnisotropy(n) { maxAnisotropy = n; }
 
 // Loads assets/textures/<name> and hands the ready texture to onReady. The
 // procedural placeholder stays in use until then (and if the file fails).
+// Textures are shared: asking twice for the same file reuses one GPU copy.
+export const ASSET_VERSION = 5;
+const textureCache = new Map();
 export function loadTexture(name, onReady, { srgb = true } = {}) {
-  loader.load(`assets/textures/${name}?v=4`, (tex) => {
-    tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-    tex.anisotropy = maxAnisotropy;
-    onReady(tex);
-  }, undefined, () => console.warn(`Texture ${name} failed to load; keeping the procedural one.`));
+  let entry = textureCache.get(name);
+  if (!entry) {
+    entry = { tex: null, waiting: [] };
+    textureCache.set(name, entry);
+    loader.load(`assets/textures/${name}?v=${ASSET_VERSION}`, (tex) => {
+      tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      tex.anisotropy = maxAnisotropy;
+      entry.tex = tex;
+      entry.waiting.forEach((fn) => fn(tex));
+      entry.waiting = null;
+    }, undefined, () => console.warn(`Texture ${name} failed to load; keeping the procedural one.`));
+  }
+  if (entry.tex) onReady(entry.tex);
+  else entry.waiting.push(onReady);
 }
 
 const blankTexture = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
@@ -41,7 +53,7 @@ blankTexture.needsUpdate = true;
 
 // Additive glow that also slightly occludes passthrough, so it reads as light
 // in mixed reality instead of a dark halo.
-const glowBlend = {
+export const glowBlend = {
   transparent: true,
   depthWrite: false,
   blending: THREE.CustomBlending,
@@ -170,7 +182,71 @@ export function makeAtmosphere(radius, color, { power = 3.0, strength = 1.2, sun
 // World-space values every custom shader needs; updated each frame.
 export const sharedUniforms = {
   uSun: { value: new THREE.Vector3() },
+  uTime: { value: 0 },
+  uViewportH: { value: 800 },
 };
+
+// --------------------------------------------------------------------------
+// Glowing point clouds (nebulae, galaxy, stars). Sizes are in metres, so they
+// scale with the model; colours are given in sRGB.
+//   mode 'glow': additive light.  mode 'dust': darkens what is behind it.
+// --------------------------------------------------------------------------
+
+export function makePointsMaterial({ mode = 'glow', twinkle = 0, falloff = 4.0 } = {}) {
+  const dust = mode === 'dust';
+  return new THREE.ShaderMaterial({
+    uniforms: { uViewportH: sharedUniforms.uViewportH, uTime: sharedUniforms.uTime, uOpacity: { value: 1 } },
+    vertexShader: /* glsl */`
+      attribute float aSize; attribute vec3 aColor; attribute float aAlpha; attribute float aSeed;
+      uniform float uViewportH; uniform float uTime;
+      varying vec3 vColor; varying float vAlpha;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        float scale = length(modelMatrix[0].xyz);
+        float tw = 1.0 + ${twinkle.toFixed(3)} * sin(uTime * (1.3 + aSeed * 2.7) + aSeed * 61.0);
+        float px = aSize * scale * tw * projectionMatrix[1][1] * uViewportH * 0.5 / max(-mv.z, 0.01);
+        gl_PointSize = clamp(px, 1.0, 160.0);
+        vColor = aColor;
+        vAlpha = aAlpha * min(px * px, 1.0) * tw;
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: /* glsl */`
+      uniform float uOpacity;
+      varying vec3 vColor; varying float vAlpha;
+      void main() {
+        vec2 c = gl_PointCoord * 2.0 - 1.0;
+        float d = dot(c, c);
+        if (d > 1.0) discard;
+        float a = exp(-d * ${falloff.toFixed(2)}) * vAlpha * uOpacity;
+        ${dust ? 'gl_FragColor = vec4(vColor, a);' : 'gl_FragColor = vec4(vColor * a, a * 0.3);'}
+      }`,
+    ...(dust ? { transparent: true, depthWrite: false } : glowBlend),
+  });
+}
+
+// Builds a Points object from flat arrays (positions xyz, colours rgb 0..1,
+// sizes in metres, alphas).
+export function makePoints(data, material) {
+  const g = new THREE.BufferGeometry();
+  const n = data.size.length;
+  g.setAttribute('position', new THREE.Float32BufferAttribute(data.pos, 3));
+  g.setAttribute('aColor', new THREE.Float32BufferAttribute(data.color, 3));
+  g.setAttribute('aSize', new THREE.Float32BufferAttribute(data.size, 1));
+  g.setAttribute('aAlpha', new THREE.Float32BufferAttribute(data.alpha, 1));
+  const seed = new Float32Array(n);
+  for (let i = 0; i < n; i++) seed[i] = Math.random();
+  g.setAttribute('aSeed', new THREE.Float32BufferAttribute(seed, 1));
+  const pts = new THREE.Points(g, material);
+  pts.frustumCulled = false;
+  return pts;
+}
+
+export class PointBuffer {
+  constructor() { this.pos = []; this.color = []; this.size = []; this.alpha = []; }
+  add(x, y, z, r, g, b, size, alpha) {
+    this.pos.push(x, y, z); this.color.push(r, g, b); this.size.push(size); this.alpha.push(alpha);
+  }
+}
 
 // --------------------------------------------------------------------------
 // Earth: city lights only on the night side, glinting oceans, cloud shadows.

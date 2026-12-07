@@ -3,13 +3,18 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=4';
-import { planetTexture, saturnRingTexture, glowTexture } from './textures.js?v=4';
+} from './bodies.js?v=5';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=5';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
-} from './materials.js?v=4';
-import { Button, TextPanel, makeLabel } from './ui.js?v=4';
+  makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
+} from './materials.js?v=5';
+import { Button, Card, TextPanel, makeLabel } from './ui.js?v=5';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=5';
+import { createGalaxyScene, drawGalaxyThumb } from './scenes/galaxy.js?v=5';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=5';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=5';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
@@ -69,9 +74,11 @@ scene.add(sky);
 // ---------------------------------------------------------------------------
 
 const DEFAULT_POS = new THREE.Vector3(0, 0.9, 0);
+// `system` is the stage you grab, move and scale; the active scene lives inside it.
 const system = new THREE.Group();
 system.position.copy(DEFAULT_POS);
 scene.add(system);
+const solarRoot = new THREE.Group();
 
 const bodies = []; // { kind, data, holder, radius, spinner, au, label, pick }
 const pickMeshes = [];
@@ -80,15 +87,15 @@ const pickMeshes = [];
 const sunMaterial = makeSunMaterial();
 loadTexture('sun.jpg', (t) => { sunMaterial.uniforms.uMap.value = t; sunMaterial.uniforms.uHasMap.value = 1; });
 const sunMesh = new THREE.Mesh(new THREE.SphereGeometry(SUN_RADIUS, 96, 48), sunMaterial);
-system.add(sunMesh);
+solarRoot.add(sunMesh);
 const corona = makeCorona(SUN_RADIUS);
-system.add(corona);
+solarRoot.add(corona);
 const sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({
   map: glowTexture(), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false, opacity: 0.55,
 }));
 sunGlow.scale.setScalar(SUN_RADIUS * 9);
-system.add(sunGlow);
-system.add(new THREE.PointLight(0xfff4e6, 3.4, 0, 0));
+solarRoot.add(sunGlow);
+solarRoot.add(new THREE.PointLight(0xfff4e6, 3.4, 0, 0));
 
 const sunBody = { kind: 'sun', data: SUN, holder: sunMesh, radius: SUN_RADIUS, au: 0 };
 sunMesh.userData.body = sunBody;
@@ -192,7 +199,7 @@ for (const p of PLANETS) {
   pick.userData.body = body;
   pickMeshes.push(pick);
   bodies.push(body);
-  system.add(holder);
+  solarRoot.add(holder);
   if (p.id === 'saturn') saturnBody = body;
 
   if (p.id === 'pluto') {
@@ -273,7 +280,7 @@ for (const p of PLANETS) {
 
 // Orbit lines
 const orbitGroup = new THREE.Group();
-system.add(orbitGroup);
+solarRoot.add(orbitGroup);
 const orbitLines = PLANETS.map((p) => {
   const line = new THREE.Line(
     new THREE.BufferGeometry(),
@@ -335,19 +342,41 @@ const beltData = Array.from({ length: BELT_COUNT }, (_, i) => {
     rot: new THREE.Euler(Math.random() * 6, Math.random() * 6, Math.random() * 6),
   };
 });
-system.add(belt);
+solarRoot.add(belt);
 
 // ---------------------------------------------------------------------------
 // Labels, selection marker, info panel
 // ---------------------------------------------------------------------------
 
-const labelGroup = new THREE.Group();
-scene.add(labelGroup);
+const solarLabels = [];
 for (const b of bodies) {
   if (b.kind === 'moon') continue;
   const color = b.kind === 'sun' ? '#ffd27a' : '#' + new THREE.Color(b.data.color).offsetHSL(0, 0, 0.12).getHexString();
-  b.label = makeLabel(b.kind === 'sun' ? 'Sun' : b.data.name, color);
-  labelGroup.add(b.label);
+  solarLabels.push({
+    sprite: makeLabel(b.kind === 'sun' ? 'Sun' : b.data.name, color),
+    obj: b.holder,
+    radius: b.radius * (b.data.id === 'saturn' ? 1.3 : 1),
+  });
+}
+
+// Info hotspots for the other scenes: a small glowing bead you can select.
+const hotspotGeometry = new THREE.SphereGeometry(0.0045, 16, 8);
+function makeHotspot(position, info, color = '#ffd27a') {
+  const mesh = new THREE.Mesh(hotspotGeometry, new THREE.MeshBasicMaterial({ color, toneMapped: false }));
+  mesh.position.copy(position);
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: glowTexture(), color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false, opacity: 0.8,
+  }));
+  halo.scale.setScalar(0.03);
+  halo.userData.pulse = true;
+  mesh.add(halo);
+  const pick = new THREE.Mesh(pickGeometry);
+  pick.scale.setScalar(0.02);
+  pick.visible = false;
+  mesh.add(pick);
+  const body = { kind: 'info', data: { color: new THREE.Color(color).getHex(), ...info }, holder: mesh, radius: 0.0045 };
+  pick.userData.body = body;
+  return { mesh, pick, body };
 }
 
 const marker = new THREE.Mesh(
@@ -385,6 +414,7 @@ function infoLines(b) {
   const type = { text: d.type, size: 0.07, color: '#9aa4c0', gap: 0.05 };
   const stat = (text) => ({ text, size: 0.066, color: '#e8ecf6', gap: 0.012 });
   const fact = { text: d.fact, size: 0.066, color: '#ffd27a', weight: 500, gap: 0 };
+  if (d.stats) return [title, type, ...d.stats.map(stat), fact];
   if (b.kind === 'sun') {
     return [title, type, stat('Diameter: 1,392,700 km (109 Earths)'), stat('Surface: ~5,500 °C'), stat('Age: ~4.6 billion years'), fact];
   }
@@ -419,14 +449,27 @@ const SPEEDS = [
   { d: 90, t: '3 months / sec' },
   { d: 365, t: '1 year / sec' },
 ];
+// Scenes without a calendar just play their animation faster or slower.
+const ANIM_SPEEDS = [
+  { d: -2, t: '◀◀ Reverse 2×' },
+  { d: -1, t: '◀◀ Reverse' },
+  { d: 0.25, t: 'Animation 0.25×' },
+  { d: 0.5, t: 'Animation 0.5×' },
+  { d: 1, t: 'Animation 1×' },
+  { d: 2, t: 'Animation 2×' },
+  { d: 4, t: 'Animation 4×' },
+  { d: 8, t: 'Animation 8×' },
+];
 const MIN_JD = dateToJD(Date.UTC(1800, 0, 1));
 const MAX_JD = dateToJD(Date.UTC(2200, 0, 1));
-let speedIndex = 7;
 let paused = false;
 let jd = dateToJD(Date.now());
+let anim = 0;
 
+const speedsOf = (sc) => (sc.timeBased ? SPEEDS : ANIM_SPEEDS);
 function changeSpeed(step) {
-  speedIndex = THREE.MathUtils.clamp(speedIndex + step, 0, SPEEDS.length - 1);
+  const sc = activeScene;
+  sc.speedIndex = THREE.MathUtils.clamp(sc.speedIndex + step, 0, speedsOf(sc).length - 1);
   if (paused) setPaused(false);
 }
 function setPaused(v) {
@@ -435,7 +478,107 @@ function setPaused(v) {
 }
 
 // ---------------------------------------------------------------------------
-// Floating control panel
+// Scenes
+// ---------------------------------------------------------------------------
+
+const solarScene = {
+  id: 'solar',
+  title: 'Solar System',
+  blurb: 'Planets where they are today',
+  accent: '#ffb347',
+  thumb: drawSolarThumb,
+  root: solarRoot,
+  radius: SYSTEM_RADIUS,
+  xrScale: 0.75,
+  placement: 'table',
+  timeBased: true,
+  defaultSpeed: 7,
+  pickMeshes,
+  labels: solarLabels,
+  guides: orbitGroup,
+  update: (dt) => updateBodies(dt),
+  uniforms: () => updateShaderUniforms(),
+};
+
+function drawSolarThumb(c, w, h) {
+  c.fillStyle = '#03040b';
+  c.fillRect(0, 0, w, h);
+  c.save();
+  c.translate(w / 2, h / 2);
+  c.scale(1, 0.45);
+  [40, 60, 80, 110, 150, 185].forEach((r, i) => {
+    c.strokeStyle = ['#b5b0a8', '#e8c987', '#5b9bff', '#d9663a', '#d8b48a', '#e6d29a'][i];
+    c.globalAlpha = 0.55;
+    c.lineWidth = 2;
+    c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.stroke();
+  });
+  c.restore();
+  c.globalAlpha = 1;
+  const g = c.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, 40);
+  g.addColorStop(0, '#fff3c0'); g.addColorStop(0.4, '#ffb347'); g.addColorStop(1, 'rgba(255,120,30,0)');
+  c.fillStyle = g;
+  c.beginPath(); c.arc(w / 2, h / 2, 40, 0, Math.PI * 2); c.fill();
+  [[0.68, 0.62, 5, '#5b9bff'], [0.3, 0.4, 9, '#d8b48a'], [0.85, 0.35, 7, '#e6d29a']].forEach(([x, y, r, col]) => {
+    c.fillStyle = col; c.beginPath(); c.arc(w * x, h * y, r, 0, Math.PI * 2); c.fill();
+  });
+}
+
+const sceneCtx = {
+  version: ASSET_VERSION, loadTexture, makeLabel, makePoints, makePointsMaterial, PointBuffer, fbm, glowBlend,
+  makeHotspot, glowTexture, makeEarthMaterial, makeAtmosphere, surfaceMaterial, planetTexture, heliocentric,
+  sharedUniforms, onSceneBuilt: () => {},
+};
+const SCENE_LIST = [
+  { id: 'solar', make: () => solarScene },
+  { id: 'earth', make: () => createEarthScene(sceneCtx) },
+  { id: 'galaxy', make: () => createGalaxyScene(sceneCtx) },
+  { id: 'carina', make: () => createNebulaScene(sceneCtx, CARINA) },
+  { id: 'pillars', make: () => createNebulaScene(sceneCtx, PILLARS) },
+  { id: 'blackhole', make: () => createBlackHoleScene(sceneCtx) },
+];
+const SCENE_INFO = {
+  solar: solarScene,
+  earth: { title: 'Earth & Moon', blurb: 'Live day & night, real phase', accent: '#5aa8ff', thumb: drawEarthThumb },
+  galaxy: { title: 'Milky Way', blurb: 'Our galaxy \u00B7 you are here', accent: '#9fc2ff', thumb: drawGalaxyThumb },
+  carina: { title: CARINA.title, blurb: CARINA.blurb, accent: CARINA.accent, thumb: `assets/textures/${CARINA.image}?v=${ASSET_VERSION}` },
+  pillars: { title: PILLARS.title, blurb: PILLARS.blurb, accent: PILLARS.accent, thumb: `assets/textures/${PILLARS.image}?v=${ASSET_VERSION}` },
+  blackhole: { title: 'Black Hole', blurb: 'Warped light around Sgr A*', accent: '#ff8a3d', thumb: drawBlackHoleThumb },
+};
+const builtScenes = new Map();
+let activeScene = null;
+
+function getScene(id) {
+  if (!builtScenes.has(id)) {
+    const sc = SCENE_LIST.find((s) => s.id === id).make();
+    sc.speedIndex = sc.defaultSpeed ?? (sc.timeBased ? 7 : 4);
+    sc.labelGroup = new THREE.Group();
+    scene.add(sc.labelGroup);
+    builtScenes.set(id, sc);
+  }
+  return builtScenes.get(id);
+}
+
+function setScene(id) {
+  const next = getScene(id);
+  if (activeScene === next) { pickerOpen(false); return; }
+  if (selected) select(selected);
+  if (activeScene) {
+    system.remove(activeScene.root);
+    activeScene.labelGroup.visible = false;
+  }
+  activeScene = next;
+  system.add(next.root);
+  next.labelGroup.visible = true;
+  for (const c of cards) c.set({ active: c.sceneId === id });
+  document.querySelectorAll('[data-scene]').forEach((el) => el.classList.toggle('active', el.dataset.scene === id));
+  buttons.today.set({ label: next.timeBased ? 'Today' : '—' });
+  statusKey = '';
+  pickerOpen(false);
+  recenter();
+}
+
+// ---------------------------------------------------------------------------
+// Floating control panel and scene picker
 // ---------------------------------------------------------------------------
 
 const controlPanel = new THREE.Group();
@@ -445,39 +588,71 @@ statusPanel.mesh.position.y = 0.05;
 controlPanel.add(statusPanel.mesh);
 
 let labelsOn = true;
-let orbitsOn = true;
+let guidesOn = true;
 const buttons = {
   slower: new Button('Slower', () => changeSpeed(-1)),
   pause: new Button('Pause', () => setPaused(!paused)),
   faster: new Button('Faster', () => changeSpeed(1)),
-  today: new Button('Today', () => { jd = dateToJD(Date.now()); }),
-  labels: new Button('Labels', () => { labelsOn = !labelsOn; buttons.labels.set({ active: labelsOn }); }, 0.096),
-  orbits: new Button('Orbits', () => { orbitsOn = !orbitsOn; buttons.orbits.set({ active: orbitsOn }); }, 0.096),
-  recenter: new Button('Recenter', () => recenter(), 0.096),
+  today: new Button('Today', () => { if (activeScene.timeBased) jd = dateToJD(Date.now()); }),
+  scenes: new Button('Scenes', () => pickerOpen(!picker.visible)),
+  labels: new Button('Labels', () => { labelsOn = !labelsOn; buttons.labels.set({ active: labelsOn }); }),
+  guides: new Button('Guides', () => { guidesOn = !guidesOn; buttons.guides.set({ active: guidesOn }); }),
+  recenter: new Button('Recenter', () => recenter()),
 };
 buttons.labels.set({ active: true });
-buttons.orbits.set({ active: true });
+buttons.guides.set({ active: true });
 [buttons.slower, buttons.pause, buttons.faster, buttons.today].forEach((b, i) => {
   b.mesh.position.set(-0.114 + i * 0.076, 0, 0);
   controlPanel.add(b.mesh);
 });
-[buttons.labels, buttons.orbits, buttons.recenter].forEach((b, i) => {
-  b.mesh.position.set(-0.105 + i * 0.105, -0.038, 0);
+[buttons.scenes, buttons.labels, buttons.guides, buttons.recenter].forEach((b, i) => {
+  b.mesh.position.set(-0.114 + i * 0.076, -0.038, 0);
   controlPanel.add(b.mesh);
 });
-const buttonList = Object.values(buttons);
+
+// Scene picker: a grid of cards that opens above the panel.
+const picker = new THREE.Group();
+picker.visible = false;
+controlPanel.add(picker);
+const pickerTitle = new TextPanel(0.33, 0.03);
+pickerTitle.setLines([{ text: 'Choose a scene', size: 0.55, weight: 700 }], { background: null });
+pickerTitle.mesh.position.set(0, 0.245, 0.002);
+picker.add(pickerTitle.mesh);
+const cards = SCENE_LIST.map((entry, i) => {
+  const info = SCENE_INFO[entry.id];
+  const card = new Card(info, () => setScene(entry.id));
+  card.sceneId = entry.id;
+  const col = i % 3, row = Math.floor(i / 3);
+  card.mesh.position.set(-0.106 + col * 0.106, 0.19 - row * 0.071, 0.002);
+  picker.add(card.mesh);
+  return card;
+});
+function pickerOpen(open) {
+  picker.visible = open;
+  buttons.scenes.set({ active: open });
+}
+
+const buttonList = [...Object.values(buttons), ...cards];
 const buttonMeshes = buttonList.map((b) => b.mesh);
 
 let statusKey = '';
 function updateStatus() {
-  const date = jdToDate(jd);
-  const dateText = date.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
-  const speedText = paused ? 'Paused' : SPEEDS[speedIndex].t;
-  const key = dateText + speedText;
+  const sc = activeScene;
+  const speed = speedsOf(sc)[sc.speedIndex];
+  const speedText = paused ? 'Paused' : speed.t;
+  let title;
+  if (sc.timeBased) {
+    const date = jdToDate(jd);
+    title = date.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
+    if (sc.id === 'earth') title += '  ' + date.toISOString().slice(11, 16) + ' UTC';
+  } else {
+    title = sc.statusTitle || sc.title;
+  }
+  const key = title + speedText;
   if (key === statusKey) return;
   statusKey = key;
   statusPanel.setLines([
-    { text: dateText, size: 0.36, weight: 700, gap: 0.02 },
+    { text: title, size: 0.36, weight: 700, gap: 0.02 },
     { text: speedText, size: 0.24, color: paused ? '#ffd27a' : '#9fc2ff' },
   ]);
 }
@@ -497,10 +672,11 @@ function rayFromObject(obj) {
 
 function pick() {
   if (controlPanel.visible) {
-    const hits = raycaster.intersectObjects(buttonMeshes, false);
+    const shown = buttonMeshes.filter((m) => m.parent.visible);
+    const hits = raycaster.intersectObjects(shown, false);
     if (hits.length) return { button: hits[0].object.userData.button, point: hits[0].point, distance: hits[0].distance };
   }
-  const hits = raycaster.intersectObjects(pickMeshes, false);
+  const hits = raycaster.intersectObjects(activeScene.pickMeshes, false);
   if (hits.length) {
     // Prefer the body whose centre is closest to the ray (helps with Earth/Moon).
     let best = hits[0];
@@ -662,7 +838,6 @@ renderer.domElement.addEventListener('pointerup', (e) => {
 // Placement & session handling
 // ---------------------------------------------------------------------------
 
-const XR_SCALE = 0.75;
 const viewPos = new THREE.Vector3();
 const viewDir = new THREE.Vector3();
 
@@ -671,12 +846,16 @@ function viewer() {
 }
 
 function recenter() {
+  const sc = activeScene;
+  const table = sc.placement === 'table';
   system.rotation.set(0, 0, 0);
   if (!renderer.xr.isPresenting) {
     system.position.copy(DEFAULT_POS);
     system.scale.setScalar(1);
-    camera.position.set(0, 1.62, 1.4);
+    const R = sc.radius;
+    camera.position.set(0, DEFAULT_POS.y + (table ? R * 0.95 : R * 0.15), table ? R * 1.85 : R * 2.3);
     controls.target.copy(DEFAULT_POS);
+    controls.update();
   } else {
     const cam = renderer.xr.getCamera();
     cam.getWorldPosition(viewPos);
@@ -684,10 +863,18 @@ function recenter() {
     viewDir.y = 0;
     if (viewDir.lengthSq() < 1e-6) viewDir.set(0, 0, -1);
     viewDir.normalize();
-    system.scale.setScalar(XR_SCALE);
-    // Hover the model below eye level so you look down on it: the god's-eye view.
-    system.position.copy(viewPos).addScaledVector(viewDir, 0.85);
-    system.position.y = Math.max(viewPos.y - 0.55, 0.45);
+    system.scale.setScalar(sc.xrScale);
+    // Face the scene towards you.
+    system.rotation.y = Math.atan2(-viewDir.x, -viewDir.z);
+    const r = sc.radius * sc.xrScale;
+    if (table) {
+      // Hover below eye level so you look down on it: the god's-eye view.
+      system.position.copy(viewPos).addScaledVector(viewDir, 0.35 + r);
+      system.position.y = Math.max(viewPos.y - 0.55, 0.45);
+    } else {
+      system.position.copy(viewPos).addScaledVector(viewDir, 0.45 + r * 0.9);
+      system.position.y = viewPos.y - 0.12;
+    }
   }
   panelSnap = true;
   resetGrab();
@@ -712,6 +899,7 @@ async function startAR() {
     controls.enabled = false;
     overlay.classList.add('hidden');
     placeFrames = 0;
+    pickerOpen(true);
   } catch (err) {
     console.error(err);
     statusText.textContent = `Could not start mixed reality: ${err.message}`;
@@ -768,9 +956,10 @@ let elapsed = 0;
 let infoTimer = 0;
 let panelSnap = true;
 const hoveredButtons = new Set();
+const tmpV2 = new THREE.Vector2();
 
 function updateBodies(dt) {
-  const days = paused ? 0 : SPEEDS[speedIndex].d;
+  const days = paused ? 0 : SPEEDS[solarScene.speedIndex].d;
   for (const b of bodies) {
     if (b.kind !== 'planet') continue;
     heliocentric(b.data.id, jd, v);
@@ -822,24 +1011,25 @@ function updateShaderUniforms() {
 }
 
 function updateOverlays(dt) {
-  viewer().getWorldPosition(camPos);
   const s = system.scale.x;
-  corona.lookAt(camPos);
+  const sc = activeScene;
+  if (sc === solarScene) corona.lookAt(camPos);
 
-  // Labels hover just above each body.
-  labelGroup.visible = labelsOn;
+  // Labels hover just above each object.
+  sc.labelGroup.visible = labelsOn;
   if (labelsOn) {
-    for (const b of bodies) {
-      if (!b.label) continue;
-      b.holder.getWorldPosition(v);
-      const lift = b.radius * s * (b.data.id === 'saturn' ? 1.3 : 1) + 0.006;
-      b.label.position.set(v.x, v.y + lift, v.z);
+    for (const l of sc.labels) {
+      if (!l.sprite.parent) sc.labelGroup.add(l.sprite);
+      l.sprite.visible = !l.guide || guidesOn;
+      if (!l.sprite.visible) continue;
+      l.obj.getWorldPosition(v);
+      l.sprite.position.set(v.x, v.y + l.radius * s + 0.006, v.z);
       const dist = camPos.distanceTo(v);
       const k = THREE.MathUtils.clamp(dist / 0.8, 0.5, 2.5);
-      b.label.scale.set(b.label.userData.w ??= b.label.scale.x, b.label.userData.h ??= b.label.scale.y, 1).multiplyScalar(k);
+      l.sprite.scale.set(l.sprite.userData.w ??= l.sprite.scale.x, l.sprite.userData.h ??= l.sprite.scale.y, 1).multiplyScalar(k);
     }
   }
-  orbitGroup.visible = orbitsOn;
+  if (sc.guides) sc.guides.visible = guidesOn;
 
   if (selected) {
     selected.holder.getWorldPosition(v);
@@ -870,8 +1060,8 @@ function updateOverlays(dt) {
     v.z += w.x * 0.28;
     v.y = camPos.y - 0.36;
   } else {
-    v.copy(system.position).addScaledVector(w, SYSTEM_RADIUS * s * 0.75);
-    v.y = system.position.y - 0.06;
+    v.copy(system.position).addScaledVector(w, sc.radius * s * 0.75);
+    v.y = system.position.y - (sc.placement === 'table' ? 0.06 : sc.radius * s * 0.75);
   }
   if (panelSnap || panelTarget.distanceTo(v) > 0.2) panelTarget.copy(v);
   if (panelSnap) { controlPanel.position.copy(panelTarget); panelSnap = false; }
@@ -914,7 +1104,13 @@ renderer.setAnimationLoop(() => {
   sunMaterial.uniforms.uTime.value = elapsed;
   corona.material.uniforms.uTime.value = elapsed;
 
-  if (!paused) jd = THREE.MathUtils.clamp(jd + SPEEDS[speedIndex].d * dt, MIN_JD, MAX_JD);
+  sharedUniforms.uTime.value = elapsed;
+  sharedUniforms.uViewportH.value = renderer.xr.isPresenting
+    ? (renderer.xr.getSession()?.renderState.baseLayer?.framebufferHeight ?? 1600)
+    : renderer.getDrawingBufferSize(tmpV2).y;
+  if (!paused && activeScene.timeBased) {
+    jd = THREE.MathUtils.clamp(jd + SPEEDS[activeScene.speedIndex].d * dt, MIN_JD, MAX_JD);
+  }
 
   if (renderer.xr.isPresenting) {
     if (placeFrames >= 0 && ++placeFrames > 3) { placeFrames = -1; recenter(); }
@@ -925,9 +1121,14 @@ renderer.setAnimationLoop(() => {
     controls.update();
   }
 
-  updateBodies(dt);
+  viewer().getWorldPosition(camPos);
+  const sc = activeScene;
+  const animDt = paused ? 0 : speedsOf(sc)[sc.speedIndex].d * dt;
+  if (!sc.timeBased) anim += animDt;
   system.updateMatrixWorld(true);
-  updateShaderUniforms();
+  sc.update(dt, { jd, anim, animDt, camPos, guides: guidesOn, elapsed });
+  system.updateMatrixWorld(true);
+  sc.uniforms?.();
   updateOverlays(dt);
   scene.updateMatrixWorld();
   updatePointers();
@@ -938,9 +1139,23 @@ renderer.setAnimationLoop(() => {
 });
 
 rebuildOrbits(jd);
-recenter();
+
+// Landing-page scene chips mirror the in-headset picker.
+const chips = document.getElementById('scene-chips');
+for (const entry of SCENE_LIST) {
+  const b = document.createElement('button');
+  b.dataset.scene = entry.id;
+  b.textContent = SCENE_INFO[entry.id].title;
+  b.addEventListener('click', () => setScene(entry.id));
+  chips.appendChild(b);
+}
+const startScene = new URLSearchParams(window.location.search).get('scene');
+setScene(SCENE_LIST.some((e) => e.id === startScene) ? startScene : 'solar');
 
 // Test hook: ?debug exposes internals for automated screenshots.
 if (new URLSearchParams(window.location.search).has('debug')) {
-  window.__astro = { THREE, camera, controls, bodies, system, setPaused, select, setJD: (v) => { jd = v; } };
+  window.__astro = {
+    THREE, camera, controls, bodies, system, setPaused, select, setScene, pickerOpen, cards, picker,
+    get active() { return activeScene; }, setJD: (v) => { jd = v; },
+  };
 }

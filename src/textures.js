@@ -13,7 +13,7 @@ function hash(x, y, z, seed) {
 
 function smooth(t) { return t * t * (3 - 2 * t); }
 
-function noise3(x, y, z, seed) {
+export function noise3(x, y, z, seed) {
   const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
   const xf = smooth(x - xi), yf = smooth(y - yi), zf = smooth(z - zi);
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -24,7 +24,7 @@ function noise3(x, y, z, seed) {
     zf);
 }
 
-function fbm(x, y, z, octaves = 5, seed = 1) {
+export function fbm(x, y, z, octaves = 5, seed = 1) {
   let sum = 0, amp = 0.5, freq = 1, norm = 0;
   for (let i = 0; i < octaves; i++) {
     sum += amp * noise3(x * freq, y * freq, z * freq, seed + i * 17);
