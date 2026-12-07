@@ -3,9 +3,10 @@
 A god's-eye view of the cosmos, floating in your room. Built for
 **Meta Quest 3 mixed reality** with WebXR and Three.js.
 
-- **Nine scenes:** press **Scenes** on the floating panel (it opens by itself when you enter MR) and pick one:
+- **Ten scenes:** press **Scenes** on the floating panel (it opens by itself when you enter MR) and pick one:
   - **Solar System:** the planets where they are today.
-  - **Earth & Moon:** a big globe with live day and night, the real Moon phase, and real-time rotation.
+  - **The Sun:** a close-up star with boiling granulation, sunspots with filamentary penumbras, limb darkening, looping and erupting prominences, a streaming corona and occasional flares (press **Flare!**).
+  - **Earth & Moon:** a big globe with live day and night, the real Moon phase, and real-time rotation. Its atmosphere is ray-marched Rayleigh and Mie scattering (blue limb, red terminator), and auroras dance around both poles on the night side.
   - **Milky Way:** ESO's face-on map of our galaxy, built in 3D: a thin disk, a swollen central bulge and 27,000 3D stars, with the arms named and a "you are here" marker.
   - **Carina Nebula:** JWST's Cosmic Cliffs at 4K, sculpted into 3D relief you can lean into and look around.
   - **Pillars of Creation:** the Eagle Nebula's pillars from JWST, also at 4K and in 3D.
@@ -21,7 +22,7 @@ A god's-eye view of the cosmos, floating in your room. Built for
 - **Touch the cosmos:** point at any planet to get a card with live distance from the Sun, year and day length, and a fact.
 - **Room or space:** turn passthrough off to swap your room for a full starry sky, like VR.
 - **Hands or controllers:** everything works with hand tracking (pinch) and with Touch Plus controllers.
-- **Photoreal graphics:** 4K Earth with night-side city lights, glinting oceans, moving clouds that cast shadows, and a blue atmosphere with sunset-tinted edges; 4K Jupiter; relief-shaded Moon, Mercury and Mars; an animated Sun with a streaming corona; Saturn's rings shadowing the planet, and the planet shadowing its rings; lumpy, lit asteroids.
+- **Photoreal graphics:** 4K Earth with night-side city lights, glinting oceans, moving clouds that cast shadows, and a blue atmosphere with sunset-tinted edges; 4K Jupiter whose cloud bands flow along their jets while the Great Red Spot turns; relief-shaded Moon, Mercury and Mars; an animated Sun with granulation, sunspots, prominences and a streaming corona; Saturn's rings shadowing the planet, and the planet shadowing its rings; lumpy, lit asteroids.
 - **No build step:** Three.js is vendored. Low-res procedural textures appear instantly, and the photographic maps (~7.5 MB) replace them as they load.
 
 Distances are square-root compressed and planet sizes are exaggerated, so
@@ -42,7 +43,7 @@ Mercury and Neptune fit on the same tabletop, roughly 1 m across.
 The floating panel (lower-left) has Slower, Pause, Faster, Today, Scenes, Labels, Guides, Recenter and Passthru.
 **Passthru** switches between your room (mixed reality) and full space: with it off,
 the room is replaced by stars and the Milky Way all around you. The choice is remembered.
-On the landing page you can also pick the starting scene, or link straight to one with `?scene=carina` (`solar`, `earth`, `galaxy`, `carina`, `pillars`, `blackhole`, `andromeda`, `supernova`, `quasar`).
+On the landing page you can also pick the starting scene, or link straight to one with `?scene=carina` (`solar`, `sun`, `earth`, `galaxy`, `carina`, `pillars`, `blackhole`, `andromeda`, `supernova`, `quasar`).
 On desktop: drag to orbit, scroll to zoom, click to select.
 
 ## Running it
@@ -71,7 +72,9 @@ src/main.js       scene, XR session, input, UI, frame loop
 src/bodies.js     planet data, orbital mechanics, display scale
 src/materials.js  texture loading, Sun/corona, atmosphere, Earth and Saturn shaders
 src/textures.js   procedural placeholder textures
-src/scenes/       Earth, Milky Way, nebula and black-hole scenes
+src/sun.js        photosphere, chromosphere, prominence and corona shaders
+src/atmosphere.js scattering atmosphere and aurora shaders
+src/scenes/       one module per scene
 assets/textures/  photographic planet maps
 src/ui.js         canvas-texture buttons, panels and labels
 vendor/three/     Three.js r187 (MIT)

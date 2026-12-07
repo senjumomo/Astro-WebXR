@@ -3,21 +3,23 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=8';
-import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=8';
+} from './bodies.js?v=9';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=9';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
   makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
-} from './materials.js?v=8';
-import { Button, Card, TextPanel, makeLabel } from './ui.js?v=8';
-import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=8';
-import { createGalaxyScene } from './scenes/galaxy.js?v=8';
-import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=8';
-import { createAndromedaScene } from './scenes/andromeda.js?v=8';
-import { createSupernovaScene } from './scenes/supernova.js?v=8';
-import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=8';
-import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=8';
+} from './materials.js?v=9';
+import { Button, Card, TextPanel, makeLabel } from './ui.js?v=9';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=9';
+import { createGalaxyScene } from './scenes/galaxy.js?v=9';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=9';
+import { createAndromedaScene } from './scenes/andromeda.js?v=9';
+import { createSupernovaScene } from './scenes/supernova.js?v=9';
+import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=9';
+import { createSunScene, drawSunThumb } from './scenes/sun.js?v=9';
+import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=9';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=9';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
@@ -87,12 +89,22 @@ const solarRoot = new THREE.Group();
 const bodies = []; // { kind, data, holder, radius, spinner, au, label, pick }
 const pickMeshes = [];
 
-// Sun: photographic surface with boiling granulation, glow and corona.
-const sunMaterial = makeSunMaterial();
-loadTexture('sun.jpg', (t) => { sunMaterial.uniforms.uMap.value = t; sunMaterial.uniforms.uHasMap.value = 1; });
-const sunMesh = new THREE.Mesh(new THREE.SphereGeometry(SUN_RADIUS, 96, 48), sunMaterial);
+// Sun: procedural photosphere (granulation, sunspots, limb darkening), the
+// chromosphere's red rim, small prominences and the corona.
+const sunMaterial = makePhotosphereMaterial({ granules: 30 });
+const sunMesh = new THREE.Mesh(new THREE.SphereGeometry(SUN_RADIUS, 128, 64), sunMaterial);
 solarRoot.add(sunMesh);
-const corona = makeCorona(SUN_RADIUS);
+const sunChromo = makeChromosphere(SUN_RADIUS);
+sunMesh.add(sunChromo);
+const sunProm = makeProminences(SUN_RADIUS, [
+  { a: [0.99, 0.08, 0.1], b: [0.95, 0.3, -0.08], h: 0.16, thick: 0.035 },
+  { a: [-0.22, 0.97, 0.12], b: [0.08, 0.98, -0.12], h: 0.22, thick: 0.04 },
+  { a: [-0.98, -0.05, 0.12], b: [-0.93, -0.3, -0.1], h: 0.12, thick: 0.03 },
+  { a: [0.2, -0.45, -0.87], b: [0.4, -0.3, -0.87], h: 0.14, thick: 0.03 },
+], 500);
+sunProm.points.material.uniforms.uViewportH = sharedUniforms.uViewportH;
+sunMesh.add(sunProm.points);
+const corona = makeSunCorona(SUN_RADIUS, 4.5, 0.8);
 solarRoot.add(corona);
 const sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({
   map: glowTexture(), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false, opacity: 0.55,
@@ -152,6 +164,51 @@ function surfaceMaterial(id) {
   return mat;
 }
 
+// Jupiter's weather: the zonal jets carry the cloud bands east and west at
+// alternating speeds, and the Great Red Spot turns anticlockwise. The texture
+// is sampled with latitude-dependent offsets in two phases that cross-fade, so
+// the shear never accumulates into smears.
+function addJupiterFlow(mat) {
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = sharedUniforms.uTime;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', /* glsl */`
+uniform float uTime;
+const vec2 GRS_C = vec2(0.3625, 0.392);
+const vec2 GRS_R = vec2(0.042, 0.034);
+float jupWind(float lat) {
+  // Prograde/retrograde jets roughly every 7-8 degrees, strongest at 23N.
+  float w = 0.55 * cos(lat * 24.0) + 0.3 * cos(lat * 41.0 + 0.7) + 0.15 * sin(lat * 13.0);
+  w += 1.1 * exp(-pow((lat - 0.40) / 0.035, 2.0));
+  return w * (1.0 - smoothstep(1.0, 1.35, abs(lat)));
+}
+vec2 jupFlow(vec2 uv, float t) {
+  vec2 d = (uv - GRS_C) / GRS_R;
+  d.x -= floor(d.x * GRS_R.x + 0.5) / GRS_R.x;
+  float r = length(d);
+  float lat = (uv.y - 0.5) * 3.14159;
+  uv.x += jupWind(lat) * t * 0.0007 * smoothstep(0.9, 1.6, r);
+  float spin = t * 0.035 * smoothstep(1.35, 0.85, r) * (0.35 + 0.65 * smoothstep(0.0, 0.85, r));
+  float c = cos(spin), s = sin(spin);
+  vec2 dr = vec2(c * d.x - s * d.y, s * d.x + c * d.y);
+  uv = mix(uv, GRS_C + dr * GRS_R, step(r, 1.35));
+  return uv;
+}
+void main() {`)
+      .replace('#include <map_fragment>', /* glsl */`
+  {
+    const float T = 40.0;
+    float pa = fract(uTime / T), pb = fract(uTime / T + 0.5);
+    float wa = 1.0 - abs(pa * 2.0 - 1.0);
+    vec2 gx = dFdx(vMapUv), gy = dFdy(vMapUv);
+    vec4 ca = textureGrad(map, fract(jupFlow(vMapUv, (pa - 0.5) * T)), gx, gy);
+    vec4 cb = textureGrad(map, fract(jupFlow(vMapUv, (pb - 0.5) * T)), gx, gy);
+    diffuseColor *= mix(cb, ca, wa);
+  }`);
+  };
+  mat.customProgramCacheKey = () => 'jupiter-flow';
+}
+
 function segmentsFor(r) {
   return r > 0.012 ? [128, 64] : r > 0.005 ? [96, 48] : [64, 32];
 }
@@ -165,6 +222,7 @@ for (const p of PLANETS) {
   const [ws, hs] = segmentsFor(r);
   const mat = p.id === 'earth' ? (earthMaterial = makeEarthMaterial(planetTexture('earth'))) : surfaceMaterial(p.id);
   if (p.id === 'saturn') addRingShadow(mat);
+  if (p.id === 'jupiter') addJupiterFlow(mat);
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(r, ws, hs), mat);
   tilt.add(mesh);
 
@@ -534,6 +592,7 @@ const sceneCtx = {
 };
 const SCENE_LIST = [
   { id: 'solar', make: () => solarScene },
+  { id: 'sun', make: () => createSunScene(sceneCtx) },
   { id: 'earth', make: () => createEarthScene(sceneCtx) },
   { id: 'galaxy', make: () => createGalaxyScene(sceneCtx) },
   { id: 'carina', make: () => createNebulaScene(sceneCtx, CARINA) },
@@ -545,6 +604,7 @@ const SCENE_LIST = [
 ];
 const SCENE_INFO = {
   solar: solarScene,
+  sun: { title: 'The Sun', blurb: 'Granulation, flares, prominences', accent: '#ffb347', thumb: drawSunThumb },
   earth: { title: 'Earth & Moon', blurb: 'Live day & night, real phase', accent: '#5aa8ff', thumb: drawEarthThumb },
   galaxy: { title: 'Milky Way', blurb: 'Our galaxy \u00B7 you are here', accent: '#9fc2ff', thumb: `assets/textures/milkyway_thumb.jpg?v=${ASSET_VERSION}` },
   carina: { title: CARINA.title, blurb: CARINA.blurb, accent: CARINA.accent, thumb: `assets/textures/${CARINA.thumb}?v=${ASSET_VERSION}` },
@@ -635,8 +695,8 @@ const cards = SCENE_LIST.map((entry, i) => {
   const info = SCENE_INFO[entry.id];
   const card = new Card(info, () => setScene(entry.id));
   card.sceneId = entry.id;
-  const col = i % 3, row = Math.floor(i / 3);
-  card.mesh.position.set(-0.106 + col * 0.106, 0.275 - row * 0.071, 0.002);
+  const col = i % 4, row = Math.floor(i / 4);
+  card.mesh.position.set(-0.159 + col * 0.106, 0.275 - row * 0.071, 0.002);
   picker.add(card.mesh);
   return card;
 });
@@ -1134,6 +1194,8 @@ renderer.setAnimationLoop(() => {
   elapsed += dt;
   sunMaterial.uniforms.uTime.value = elapsed;
   corona.material.uniforms.uTime.value = elapsed;
+  sunChromo.material.uniforms.uTime.value = elapsed;
+  sunProm.uniforms.uTime.value = elapsed;
 
   sharedUniforms.uTime.value = elapsed;
   sharedUniforms.uViewportH.value = renderer.xr.isPresenting
