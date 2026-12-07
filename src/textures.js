@@ -147,7 +147,8 @@ const painters = {
   },
 };
 
-const sizes = { earth: 512, earthClouds: 512, jupiter: 512, saturn: 512 };
+// Low-res placeholders: the photographic maps replace them once loaded.
+const sizes = { earth: 256, earthClouds: 256 };
 
 export function planetTexture(id) {
   const w = sizes[id] || 256;

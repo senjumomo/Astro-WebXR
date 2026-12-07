@@ -8,7 +8,8 @@ A god's-eye view of the solar system, floating in your room. Built for
 - **Bend time:** run from real time up to 1 year per second, forwards or backwards (1800 to 2200).
 - **Touch the cosmos:** point at any planet to get a card with live distance from the Sun, year and day length, and a fact.
 - **Hands or controllers:** everything works with hand tracking (pinch) and with Touch Plus controllers.
-- **No build step, no downloads:** planet textures are generated procedurally at startup, and Three.js is vendored.
+- **Photoreal graphics:** 4K Earth with night-side city lights, glinting oceans, moving clouds that cast shadows, and a blue atmosphere with sunset-tinted edges; 4K Jupiter; relief-shaded Moon, Mercury and Mars; an animated Sun with a streaming corona; Saturn's rings shadowing the planet, and the planet shadowing its rings; lumpy, lit asteroids.
+- **No build step:** Three.js is vendored. Low-res procedural textures appear instantly, and the photographic maps (~7.5 MB) replace them as they load.
 
 Distances are square-root compressed and planet sizes are exaggerated, so
 Mercury and Neptune fit on the same tabletop, roughly 1 m across.
@@ -51,7 +52,16 @@ index.html        landing page + import map
 style.css
 src/main.js       scene, XR session, input, UI, frame loop
 src/bodies.js     planet data, orbital mechanics, display scale
-src/textures.js   procedural planet / ring / glow textures
+src/materials.js  texture loading, Sun/corona, atmosphere, Earth and Saturn shaders
+src/textures.js   procedural placeholder textures
+assets/textures/  photographic planet maps
 src/ui.js         canvas-texture buttons, panels and labels
 vendor/three/     Three.js r187 (MIT)
 ```
+
+## Credits
+
+Planet, Sun, ring and Milky Way textures are from
+[Solar System Scope](https://www.solarsystemscope.com/textures/), licensed
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). They were resized and
+recompressed for this app, and the Earth specular map was inverted into a roughness map.

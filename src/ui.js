@@ -26,7 +26,7 @@ class CanvasPlane {
     this.texture.anisotropy = 4;
     this.mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(widthM, heightM),
-      new THREE.MeshBasicMaterial({ map: this.texture, transparent: true, depthTest: false, depthWrite: false }),
+      new THREE.MeshBasicMaterial({ map: this.texture, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }),
     );
     this.mesh.renderOrder = 20;
   }
@@ -149,7 +149,7 @@ export function makeLabel(text, color = '#ffffff') {
   ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 3);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, depthWrite: false, transparent: true }));
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, depthWrite: false, transparent: true, toneMapped: false }));
   sprite.renderOrder = 15;
   const h = 0.018;
   sprite.scale.set(h * canvas.width / canvas.height, h, 1);
