@@ -23,7 +23,86 @@ export function createBlackHoleScene(ctx) {
   tilt.rotation.z = -0.06;
   root.add(tilt);
 
+  const hole = makeBlackHole(ctx, { scale: S });
+  const volume = hole.volume;
+  tilt.add(volume);
+
+  // Soft glare around the disk.
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: ctx.glowTexture(), color: 0xffa060, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false, opacity: 0.18,
+  }));
+  halo.scale.setScalar(R_OUT * S * 2.4);
+  halo.renderOrder = -1;
+  root.add(halo);
+
+  // Guides: the disk's spin axis.
+  const guides = new THREE.Group();
+  const axis = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, -R_BOUND * S, 0), new THREE.Vector3(0, R_BOUND * S, 0)]),
+    new THREE.LineDashedMaterial({ color: 0x9fc2ff, dashSize: 0.008, gapSize: 0.006, transparent: true, opacity: 0.5, toneMapped: false }),
+  );
+  axis.computeLineDistances();
+  guides.add(axis);
+  tilt.add(guides);
+
+  const scene = {
+    id: 'blackhole',
+    title: 'Black Hole',
+    blurb: 'Gargantua-style, ray traced',
+    accent: '#ff8a3d',
+    thumb: drawBlackHoleThumb,
+    root,
+    radius: R_OUT * S,
+    xrScale: 1.6,
+    foveation: 1, // the ray tracer is heavy: shade the periphery at lower rate
+    placement: 'standing',
+    timeBased: false,
+    pickMeshes: [],
+    labels: [],
+    guides,
+    statusTitle: 'Supermassive black hole',
+    update(dt, env) {
+      hole.update(env);
+    },
+  };
+
+  const spots = [
+    [new THREE.Vector3(0, -0.6 * S, 2.2 * S), {
+      name: 'Event horizon', label: 'Shadow', type: 'The point of no return',
+      stats: ['The black disc is ~2.6× wider than the horizon itself', 'Light that gets closer than 1.5 horizon radii spirals in', 'Like Sagittarius A*: ~4.3 million Suns'],
+      fact: 'Nothing, not even light, escapes from inside the horizon.',
+    }],
+    [new THREE.Vector3(R_OUT * S * 0.62, 0, 0), {
+      name: 'Accretion disk', type: 'Gas spiralling inwards',
+      stats: ['Inner edge orbits at about half the speed of light', 'Heated to millions of degrees', 'Thin and flat, like Saturn’s rings'],
+      fact: 'Interstellar’s Gargantua was rendered with these same equations.',
+    }],
+    [new THREE.Vector3(0, 3.6 * S, 0), {
+      name: 'Lensed light', label: 'Photon ring', type: 'Gravity bending light',
+      stats: ['The arc over the top is the far side of the disk', 'Its underside appears below the shadow', 'The thin bright ring is light that looped around the hole'],
+      fact: 'Space is curved so strongly here that you can see behind the black hole.',
+    }],
+  ];
+  for (const [pos, info] of spots) {
+    const spot = ctx.makeHotspot(pos, info, '#ffb070');
+    (info.name === 'Lensed light' ? root : tilt).add(spot.mesh);
+    scene.pickMeshes.push(spot.pick);
+    scene.labels.push({ sprite: ctx.makeLabel(info.label || info.name, '#ffd2a8'), obj: spot.mesh, radius: 0.006, guide: true });
+  }
+  return scene;
+}
+
+// The ray-traced hole and disk as a reusable object (also used by the quasar).
+// palette: disk colours (linear RGB) and overall brightness.
+export const GARGANTUA = { hot: [1.0, 0.96, 0.9], warm: [1.0, 0.72, 0.4], cool: [0.8, 0.36, 0.12], bright: 1.9 };
+export const QUASAR_DISK = { hot: [0.92, 0.96, 1.0], warm: [0.72, 0.82, 1.0], cool: [0.95, 0.6, 0.45], bright: 1.6 };
+
+export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA } = {}) {
   const uniforms = {
+    uHot: { value: new THREE.Color(...palette.hot) },
+    uWarm: { value: new THREE.Color(...palette.warm) },
+    uCool: { value: new THREE.Color(...palette.cool) },
+    uBright: { value: palette.bright },
     uT: { value: 0 },
     uSky: { value: 0 },
     uSkyMap: { value: null },
@@ -45,6 +124,8 @@ export function createBlackHoleScene(ctx) {
       uniform float uSky;
       uniform sampler2D uSkyMap;
       uniform mat3 uDirToSky;
+      uniform vec3 uHot, uWarm, uCool;
+      uniform float uBright;
       varying vec3 vLocal;
       varying vec3 vCam;
       const float RIN = ${R_IN.toFixed(2)};
@@ -90,11 +171,11 @@ export function createBlackHoleScene(ctx) {
         float grav = sqrt(max(1.0 - 1.0 / r, 0.0));
         float I = temp * beam * grav * (0.45 + 1.1 * n * n);
         float edge = smoothstep(0.0, 0.035, x) * smoothstep(1.0, 0.55, x);
-        vec3 hot = vec3(1.0, 0.96, 0.9), warm = vec3(1.0, 0.72, 0.4), cool = vec3(0.8, 0.36, 0.12);
+        vec3 hot = uHot, warm = uWarm, cool = uCool;
         vec3 col = mix(cool, warm, smoothstep(0.08, 0.5, I));
         col = mix(col, hot, smoothstep(0.35, 1.0, I));
         float a = clamp(edge * (0.55 + 0.6 * n) * smoothstep(0.0, 0.25, I) * 1.4, 0.0, 1.0);
-        return vec4(col * I * 1.9 * edge, a);
+        return vec4(col * I * uBright * edge, a);
       }
 
       vec3 skyColour(vec3 d) {
@@ -179,46 +260,13 @@ export function createBlackHoleScene(ctx) {
     blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
   });
   const volume = new THREE.Mesh(new THREE.SphereGeometry(R_BOUND, 48, 32), mat);
-  volume.scale.setScalar(S);
+  volume.scale.setScalar(scale);
   volume.frustumCulled = false;
-  tilt.add(volume);
-
-  // Soft glare around the disk.
-  const halo = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: ctx.glowTexture(), color: 0xffa060, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false, opacity: 0.18,
-  }));
-  halo.scale.setScalar(R_OUT * S * 2.4);
-  halo.renderOrder = -1;
-  root.add(halo);
-
-  // Guides: the disk's spin axis.
-  const guides = new THREE.Group();
-  const axis = new THREE.Line(
-    new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, -R_BOUND * S, 0), new THREE.Vector3(0, R_BOUND * S, 0)]),
-    new THREE.LineDashedMaterial({ color: 0x9fc2ff, dashSize: 0.008, gapSize: 0.006, transparent: true, opacity: 0.5, toneMapped: false }),
-  );
-  axis.computeLineDistances();
-  guides.add(axis);
-  tilt.add(guides);
-
   const m3 = new THREE.Matrix3();
-  const scene = {
-    id: 'blackhole',
-    title: 'Black Hole',
-    blurb: 'Gargantua-style, ray traced',
-    accent: '#ff8a3d',
-    thumb: drawBlackHoleThumb,
-    root,
-    radius: R_OUT * S,
-    xrScale: 1.6,
-    foveation: 1, // the ray tracer is heavy: shade the periphery at lower rate
-    placement: 'standing',
-    timeBased: false,
-    pickMeshes: [],
-    labels: [],
-    guides,
-    statusTitle: 'Supermassive black hole',
-    update(dt, env) {
+  return {
+    volume,
+    uniforms,
+    update(env) {
       uniforms.uT.value = env.anim;
       const sky = env.sky;
       const ready = !!sky?.material.map;
@@ -232,31 +280,6 @@ export function createBlackHoleScene(ctx) {
       }
     },
   };
-
-  const spots = [
-    [new THREE.Vector3(0, -0.6 * S, 2.2 * S), {
-      name: 'Event horizon', label: 'Shadow', type: 'The point of no return',
-      stats: ['The black disc is ~2.6× wider than the horizon itself', 'Light that gets closer than 1.5 horizon radii spirals in', 'Like Sagittarius A*: ~4.3 million Suns'],
-      fact: 'Nothing, not even light, escapes from inside the horizon.',
-    }],
-    [new THREE.Vector3(R_OUT * S * 0.62, 0, 0), {
-      name: 'Accretion disk', type: 'Gas spiralling inwards',
-      stats: ['Inner edge orbits at about half the speed of light', 'Heated to millions of degrees', 'Thin and flat, like Saturn’s rings'],
-      fact: 'Interstellar’s Gargantua was rendered with these same equations.',
-    }],
-    [new THREE.Vector3(0, 3.6 * S, 0), {
-      name: 'Lensed light', label: 'Photon ring', type: 'Gravity bending light',
-      stats: ['The arc over the top is the far side of the disk', 'Its underside appears below the shadow', 'The thin bright ring is light that looped around the hole'],
-      fact: 'Space is curved so strongly here that you can see behind the black hole.',
-    }],
-  ];
-  for (const [pos, info] of spots) {
-    const spot = ctx.makeHotspot(pos, info, '#ffb070');
-    (info.name === 'Lensed light' ? root : tilt).add(spot.mesh);
-    scene.pickMeshes.push(spot.pick);
-    scene.labels.push({ sprite: ctx.makeLabel(info.label || info.name, '#ffd2a8'), obj: spot.mesh, radius: 0.006, guide: true });
-  }
-  return scene;
 }
 
 export function drawBlackHoleThumb(c, w, h) {

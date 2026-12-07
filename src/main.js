@@ -3,18 +3,21 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=7';
-import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=7';
+} from './bodies.js?v=8';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=8';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
   makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
-} from './materials.js?v=7';
-import { Button, Card, TextPanel, makeLabel } from './ui.js?v=7';
-import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=7';
-import { createGalaxyScene } from './scenes/galaxy.js?v=7';
-import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=7';
-import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=7';
+} from './materials.js?v=8';
+import { Button, Card, TextPanel, makeLabel } from './ui.js?v=8';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=8';
+import { createGalaxyScene } from './scenes/galaxy.js?v=8';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=8';
+import { createAndromedaScene } from './scenes/andromeda.js?v=8';
+import { createSupernovaScene } from './scenes/supernova.js?v=8';
+import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=8';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=8';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
@@ -536,6 +539,9 @@ const SCENE_LIST = [
   { id: 'carina', make: () => createNebulaScene(sceneCtx, CARINA) },
   { id: 'pillars', make: () => createNebulaScene(sceneCtx, PILLARS) },
   { id: 'blackhole', make: () => createBlackHoleScene(sceneCtx) },
+  { id: 'andromeda', make: () => createAndromedaScene(sceneCtx) },
+  { id: 'supernova', make: () => createSupernovaScene(sceneCtx) },
+  { id: 'quasar', make: () => createQuasarScene(sceneCtx) },
 ];
 const SCENE_INFO = {
   solar: solarScene,
@@ -543,7 +549,10 @@ const SCENE_INFO = {
   galaxy: { title: 'Milky Way', blurb: 'Our galaxy \u00B7 you are here', accent: '#9fc2ff', thumb: `assets/textures/milkyway_thumb.jpg?v=${ASSET_VERSION}` },
   carina: { title: CARINA.title, blurb: CARINA.blurb, accent: CARINA.accent, thumb: `assets/textures/${CARINA.thumb}?v=${ASSET_VERSION}` },
   pillars: { title: PILLARS.title, blurb: PILLARS.blurb, accent: PILLARS.accent, thumb: `assets/textures/${PILLARS.thumb}?v=${ASSET_VERSION}` },
-  blackhole: { title: 'Black Hole', blurb: 'Warped light around Sgr A*', accent: '#ff8a3d', thumb: drawBlackHoleThumb },
+  blackhole: { title: 'Black Hole', blurb: 'Gargantua-style, ray traced', accent: '#ff8a3d', thumb: drawBlackHoleThumb },
+  andromeda: { title: 'Andromeda', blurb: 'Our giant neighbour galaxy', accent: '#e8c8a0', thumb: `assets/textures/andromeda_thumb.jpg?v=${ASSET_VERSION}` },
+  supernova: { title: 'Supernova', blurb: 'Cassiopeia A, exploding', accent: '#ff7a50', thumb: `assets/textures/supernova_thumb.jpg?v=${ASSET_VERSION}` },
+  quasar: { title: 'Quasar', blurb: 'A black hole outshining galaxies', accent: '#9fb8ff', thumb: drawQuasarThumb },
 };
 const builtScenes = new Map();
 let activeScene = null;
@@ -572,7 +581,8 @@ function setScene(id) {
   next.labelGroup.visible = true;
   for (const c of cards) c.set({ active: c.sceneId === id });
   document.querySelectorAll('[data-scene]').forEach((el) => el.classList.toggle('active', el.dataset.scene === id));
-  buttons.today.set({ label: next.timeBased ? 'Today' : '—' });
+  buttons.today.set({ label: next.timeBased ? 'Today' : (next.action?.label ?? '—') });
+  next.onEnter?.();
   statusKey = '';
   pickerOpen(false);
   if (renderer.xr.isPresenting) renderer.xr.setFoveation(next.foveation ?? 0.5);
@@ -595,7 +605,7 @@ const buttons = {
   slower: new Button('Slower', () => changeSpeed(-1), 0.09),
   pause: new Button('Pause', () => setPaused(!paused), 0.09),
   faster: new Button('Faster', () => changeSpeed(1), 0.09),
-  today: new Button('Today', () => { if (activeScene.timeBased) jd = dateToJD(Date.now()); }, 0.09),
+  today: new Button('Today', () => { if (activeScene.timeBased) jd = dateToJD(Date.now()); else activeScene.action?.run(); }, 0.09),
   scenes: new Button('Scenes', () => pickerOpen(!picker.visible)),
   labels: new Button('Labels', () => { labelsOn = !labelsOn; buttons.labels.set({ active: labelsOn }); }),
   guides: new Button('Guides', () => { guidesOn = !guidesOn; buttons.guides.set({ active: guidesOn }); }),
@@ -619,14 +629,14 @@ picker.visible = false;
 controlPanel.add(picker);
 const pickerTitle = new TextPanel(0.33, 0.03);
 pickerTitle.setLines([{ text: 'Choose a scene', size: 0.55, weight: 700 }], { background: null });
-pickerTitle.mesh.position.set(0, 0.245, 0.002);
+pickerTitle.mesh.position.set(0, 0.33, 0.002);
 picker.add(pickerTitle.mesh);
 const cards = SCENE_LIST.map((entry, i) => {
   const info = SCENE_INFO[entry.id];
   const card = new Card(info, () => setScene(entry.id));
   card.sceneId = entry.id;
   const col = i % 3, row = Math.floor(i / 3);
-  card.mesh.position.set(-0.106 + col * 0.106, 0.19 - row * 0.071, 0.002);
+  card.mesh.position.set(-0.106 + col * 0.106, 0.275 - row * 0.071, 0.002);
   picker.add(card.mesh);
   return card;
 });
@@ -883,6 +893,7 @@ function recenter() {
   }
   panelSnap = true;
   resetGrab();
+  sc.onRecenter?.();
 }
 
 let placeFrames = -1;
@@ -1040,7 +1051,7 @@ function updateOverlays(dt) {
   if (labelsOn) {
     for (const l of sc.labels) {
       if (!l.sprite.parent) sc.labelGroup.add(l.sprite);
-      l.sprite.visible = !l.guide || guidesOn;
+      l.sprite.visible = !l.hidden && (!l.guide || guidesOn);
       if (!l.sprite.visible) continue;
       l.obj.getWorldPosition(v);
       l.sprite.position.set(v.x, v.y + l.radius * s + 0.006, v.z);
