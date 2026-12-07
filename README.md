@@ -16,6 +16,7 @@ A god's-eye view of the cosmos, floating in your room. Built for
 - **Real positions:** planets are placed with JPL's Keplerian orbital elements, so "Today" shows where they actually are. The Moon's phase is correct too.
 - **Bend time:** run from real time up to 1 year per second, forwards or backwards (1800 to 2200).
 - **Touch the cosmos:** point at any planet to get a card with live distance from the Sun, year and day length, and a fact.
+- **Room or space:** turn passthrough off to swap your room for a full starry sky, like VR.
 - **Hands or controllers:** everything works with hand tracking (pinch) and with Touch Plus controllers.
 - **Photoreal graphics:** 4K Earth with night-side city lights, glinting oceans, moving clouds that cast shadows, and a blue atmosphere with sunset-tinted edges; 4K Jupiter; relief-shaded Moon, Mercury and Mars; an animated Sun with a streaming corona; Saturn's rings shadowing the planet, and the planet shadowing its rings; lumpy, lit asteroids.
 - **No build step:** Three.js is vendored. Low-res procedural textures appear instantly, and the photographic maps (~7.5 MB) replace them as they load.
@@ -33,8 +34,11 @@ Mercury and Neptune fit on the same tabletop, roughly 1 m across.
 | Slower / faster time | Thumbstick left / right | Panel buttons |
 | Grow / shrink | Thumbstick up / down | Two-hand pinch |
 | Toggle labels / pause | A or X / B or Y | Panel buttons |
+| Passthrough on / off | Click a thumbstick | Panel button |
 
-The floating panel (lower-left) has Slower, Pause, Faster, Today, Scenes, Labels, Guides and Recenter.
+The floating panel (lower-left) has Slower, Pause, Faster, Today, Scenes, Labels, Guides, Recenter and Passthru.
+**Passthru** switches between your room (mixed reality) and full space: with it off,
+the room is replaced by stars and the Milky Way all around you. The choice is remembered.
 On the landing page you can also pick the starting scene, or link straight to one with `?scene=carina` (`solar`, `earth`, `galaxy`, `carina`, `pillars`, `blackhole`).
 On desktop: drag to orbit, scroll to zoom, click to select.
 

@@ -3,18 +3,18 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=5';
-import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=5';
+} from './bodies.js?v=6';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=6';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
   makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
-} from './materials.js?v=5';
-import { Button, Card, TextPanel, makeLabel } from './ui.js?v=5';
-import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=5';
-import { createGalaxyScene, drawGalaxyThumb } from './scenes/galaxy.js?v=5';
-import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=5';
-import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=5';
+} from './materials.js?v=6';
+import { Button, Card, TextPanel, makeLabel } from './ui.js?v=6';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=6';
+import { createGalaxyScene, drawGalaxyThumb } from './scenes/galaxy.js?v=6';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=6';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=6';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
@@ -583,30 +583,31 @@ function setScene(id) {
 
 const controlPanel = new THREE.Group();
 scene.add(controlPanel);
-const statusPanel = new TextPanel(0.306, 0.056);
+const statusPanel = new TextPanel(0.382, 0.056);
 statusPanel.mesh.position.y = 0.05;
 controlPanel.add(statusPanel.mesh);
 
 let labelsOn = true;
 let guidesOn = true;
 const buttons = {
-  slower: new Button('Slower', () => changeSpeed(-1)),
-  pause: new Button('Pause', () => setPaused(!paused)),
-  faster: new Button('Faster', () => changeSpeed(1)),
-  today: new Button('Today', () => { if (activeScene.timeBased) jd = dateToJD(Date.now()); }),
+  slower: new Button('Slower', () => changeSpeed(-1), 0.09),
+  pause: new Button('Pause', () => setPaused(!paused), 0.09),
+  faster: new Button('Faster', () => changeSpeed(1), 0.09),
+  today: new Button('Today', () => { if (activeScene.timeBased) jd = dateToJD(Date.now()); }, 0.09),
   scenes: new Button('Scenes', () => pickerOpen(!picker.visible)),
   labels: new Button('Labels', () => { labelsOn = !labelsOn; buttons.labels.set({ active: labelsOn }); }),
   guides: new Button('Guides', () => { guidesOn = !guidesOn; buttons.guides.set({ active: guidesOn }); }),
   recenter: new Button('Recenter', () => recenter()),
+  passthrough: new Button('Passthru', () => setPassthrough(!passthroughOn)),
 };
 buttons.labels.set({ active: true });
 buttons.guides.set({ active: true });
 [buttons.slower, buttons.pause, buttons.faster, buttons.today].forEach((b, i) => {
-  b.mesh.position.set(-0.114 + i * 0.076, 0, 0);
+  b.mesh.position.set(-0.1425 + i * 0.095, 0, 0);
   controlPanel.add(b.mesh);
 });
-[buttons.scenes, buttons.labels, buttons.guides, buttons.recenter].forEach((b, i) => {
-  b.mesh.position.set(-0.114 + i * 0.076, -0.038, 0);
+[buttons.scenes, buttons.labels, buttons.guides, buttons.recenter, buttons.passthrough].forEach((b, i) => {
+  b.mesh.position.set(-0.152 + i * 0.076, -0.038, 0);
   controlPanel.add(b.mesh);
 });
 
@@ -806,7 +807,9 @@ function updateGamepads(dt) {
     const a = !!gp.buttons[4]?.pressed, b = !!gp.buttons[5]?.pressed;
     if (a && !st.prevA) buttons.labels.press();
     if (b && !st.prevB) buttons.pause.press();
-    st.prevA = a; st.prevB = b;
+    const stick = !!gp.buttons[3]?.pressed;
+    if (stick && !st.prevStick) buttons.passthrough.press();
+    st.prevA = a; st.prevB = b; st.prevStick = stick;
   }
 }
 
@@ -885,6 +888,22 @@ const overlay = document.getElementById('overlay');
 const enterButton = document.getElementById('enter');
 const statusText = document.getElementById('xr-status');
 
+// Passthrough on: your room is the backdrop. Off: the starry sky and Milky Way
+// surround you and the room disappears, like full VR. Remembered between visits.
+let passthroughOn = localStorage.getItem('astro-passthrough') !== 'off';
+function applyPassthrough() {
+  buttons.passthrough.set({ active: passthroughOn });
+  if (!renderer.xr.isPresenting) return;
+  scene.background = passthroughOn ? null : SPACE_BG;
+  sky.visible = !passthroughOn;
+}
+function setPassthrough(on) {
+  passthroughOn = on;
+  try { localStorage.setItem('astro-passthrough', on ? 'on' : 'off'); } catch {}
+  applyPassthrough();
+}
+applyPassthrough();
+
 async function startAR() {
   try {
     const session = await navigator.xr.requestSession('immersive-ar', {
@@ -894,9 +913,8 @@ async function startAR() {
     session.addEventListener('end', onSessionEnd);
     await renderer.xr.setSession(session);
     renderer.xr.setFoveation(0.5);
-    scene.background = null;
-    sky.visible = false;
     controls.enabled = false;
+    applyPassthrough();
     overlay.classList.add('hidden');
     placeFrames = 0;
     pickerOpen(true);
@@ -1155,7 +1173,7 @@ setScene(SCENE_LIST.some((e) => e.id === startScene) ? startScene : 'solar');
 // Test hook: ?debug exposes internals for automated screenshots.
 if (new URLSearchParams(window.location.search).has('debug')) {
   window.__astro = {
-    THREE, camera, controls, bodies, system, setPaused, select, setScene, pickerOpen, cards, picker,
+    THREE, scene, camera, controls, bodies, system, setPaused, select, setScene, pickerOpen, cards, picker,
     get active() { return activeScene; }, setJD: (v) => { jd = v; },
   };
 }
