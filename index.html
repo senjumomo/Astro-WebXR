@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Astro WebXR: Solar System in Mixed Reality</title>
+  <meta name="description" content="A god's-eye view of the solar system floating in your room. WebXR mixed reality for Meta Quest 3.">
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/three.module.js",
+        "three/addons/": "./vendor/three/addons/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="app"></div>
+
+  <aside id="overlay">
+    <h1>Astro<span>XR</span></h1>
+    <p class="lede">The solar system, hovering in your room. Look down on it like a god: the planets sit where they really are today, and time is yours to bend.</p>
+    <button id="enter" disabled>Enter mixed reality</button>
+    <p id="xr-status">Checking for WebXR&hellip;</p>
+    <details>
+      <summary>Controls</summary>
+      <dl>
+        <dt>Point &amp; trigger / pinch</dt><dd>Select a planet or press a panel button</dd>
+        <dt>Trigger / pinch on empty space, or grip</dt><dd>Grab and move the solar system</dd>
+        <dt>Grab with both hands</dt><dd>Pull apart to scale, twist to rotate</dd>
+        <dt>Thumbstick left / right</dt><dd>Slower / faster time</dd>
+        <dt>Thumbstick up / down</dt><dd>Grow / shrink the model</dd>
+        <dt>A / X &middot; B / Y</dt><dd>Toggle labels &middot; pause</dd>
+        <dt>Desktop</dt><dd>Drag to orbit, scroll to zoom, click to select</dd>
+      </dl>
+    </details>
+  </aside>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
