@@ -6,10 +6,10 @@ A god's-eye view of the cosmos, floating in your room. Built for
 - **Six scenes:** press **Scenes** on the floating panel (it opens by itself when you enter MR) and pick one:
   - **Solar System:** the planets where they are today.
   - **Earth & Moon:** a big globe with live day and night, the real Moon phase, and real-time rotation.
-  - **Milky Way:** about 140,000 stars in four spiral arms, with dust lanes and star-forming regions, and a "you are here" marker.
-  - **Carina Nebula:** JWST's Cosmic Cliffs, turned into a 3D cloud of glowing particles you can lean into.
-  - **Pillars of Creation:** the Eagle Nebula's pillars, from JWST, also in 3D.
-  - **Black Hole:** a spinning accretion disk with Doppler beaming, gravitationally lensed light and the photon ring.
+  - **Milky Way:** ESO's face-on map of our galaxy, built in 3D: a thin disk, a swollen central bulge and 27,000 3D stars, with the arms named and a "you are here" marker.
+  - **Carina Nebula:** JWST's Cosmic Cliffs at 4K, sculpted into 3D relief you can lean into and look around.
+  - **Pillars of Creation:** the Eagle Nebula's pillars from JWST, also at 4K and in 3D.
+  - **Black Hole:** a Gargantua-style black hole, ray traced in real time through curved space-time. The far side of the disk bends over the top and bottom of the shadow, and a thin photon ring circles it. With passthrough off, the Milky Way behind it is lensed too.
   Glowing hotspots in each scene open info cards.
 - **Passthrough MR:** the Sun and planets hover at table height in front of you, so you look down on the whole system.
 - **Pluto too:** with its tilted, eccentric orbit that dips inside Neptune's, its blue haze, and Charon locked face to face with it.
@@ -86,7 +86,10 @@ New Horizons never saw Pluto's southern third, so that area is filled with mirro
 
 The Carina Nebula and Pillars of Creation images are from NASA, ESA, CSA and STScI
 (ESA/Webb weic2205a and weic2216b), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-They were downscaled, and their 3D depth is an artistic estimate, not measured data.
+They were downscaled to 4096 px, and their 3D depth is estimated from the image's colours, not measured.
+
+The face-on Milky Way map is by NASA/JPL-Caltech/ESO/R. Hurt (ESO eso1339g), licensed
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It is an artist's map built from survey data.
 
 ## Releasing an update
 

@@ -29,7 +29,7 @@ export function setMaxAnisotropy(n) { maxAnisotropy = n; }
 // Loads assets/textures/<name> and hands the ready texture to onReady. The
 // procedural placeholder stays in use until then (and if the file fails).
 // Textures are shared: asking twice for the same file reuses one GPU copy.
-export const ASSET_VERSION = 5;
+export const ASSET_VERSION = 7;
 const textureCache = new Map();
 export function loadTexture(name, onReady, { srgb = true } = {}) {
   let entry = textureCache.get(name);

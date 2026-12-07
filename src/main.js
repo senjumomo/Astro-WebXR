@@ -3,18 +3,18 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=6';
-import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=6';
+} from './bodies.js?v=7';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=7';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
   makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
-} from './materials.js?v=6';
-import { Button, Card, TextPanel, makeLabel } from './ui.js?v=6';
-import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=6';
-import { createGalaxyScene, drawGalaxyThumb } from './scenes/galaxy.js?v=6';
-import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=6';
-import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=6';
+} from './materials.js?v=7';
+import { Button, Card, TextPanel, makeLabel } from './ui.js?v=7';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=7';
+import { createGalaxyScene } from './scenes/galaxy.js?v=7';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=7';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=7';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
@@ -48,6 +48,7 @@ scene.add(new THREE.AmbientLight(0xffffff, 0.07));
 
 // Desktop-only sky (in mixed reality your room is the background).
 const sky = new THREE.Group();
+let milkyWay;
 scene.add(sky);
 {
   const n = 2500;
@@ -60,7 +61,7 @@ scene.add(sky);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   sky.add(new THREE.Points(g, new THREE.PointsMaterial({ size: 1.3, sizeAttenuation: false, color: 0xcfd8ff, toneMapped: false })));
-  const milkyWay = new THREE.Mesh(
+  milkyWay = new THREE.Mesh(
     new THREE.SphereGeometry(180, 64, 32),
     new THREE.MeshBasicMaterial({ side: THREE.BackSide, color: 0x9098a8, toneMapped: false, visible: false }),
   );
@@ -539,9 +540,9 @@ const SCENE_LIST = [
 const SCENE_INFO = {
   solar: solarScene,
   earth: { title: 'Earth & Moon', blurb: 'Live day & night, real phase', accent: '#5aa8ff', thumb: drawEarthThumb },
-  galaxy: { title: 'Milky Way', blurb: 'Our galaxy \u00B7 you are here', accent: '#9fc2ff', thumb: drawGalaxyThumb },
-  carina: { title: CARINA.title, blurb: CARINA.blurb, accent: CARINA.accent, thumb: `assets/textures/${CARINA.image}?v=${ASSET_VERSION}` },
-  pillars: { title: PILLARS.title, blurb: PILLARS.blurb, accent: PILLARS.accent, thumb: `assets/textures/${PILLARS.image}?v=${ASSET_VERSION}` },
+  galaxy: { title: 'Milky Way', blurb: 'Our galaxy \u00B7 you are here', accent: '#9fc2ff', thumb: `assets/textures/milkyway_thumb.jpg?v=${ASSET_VERSION}` },
+  carina: { title: CARINA.title, blurb: CARINA.blurb, accent: CARINA.accent, thumb: `assets/textures/${CARINA.thumb}?v=${ASSET_VERSION}` },
+  pillars: { title: PILLARS.title, blurb: PILLARS.blurb, accent: PILLARS.accent, thumb: `assets/textures/${PILLARS.thumb}?v=${ASSET_VERSION}` },
   blackhole: { title: 'Black Hole', blurb: 'Warped light around Sgr A*', accent: '#ff8a3d', thumb: drawBlackHoleThumb },
 };
 const builtScenes = new Map();
@@ -574,6 +575,7 @@ function setScene(id) {
   buttons.today.set({ label: next.timeBased ? 'Today' : '—' });
   statusKey = '';
   pickerOpen(false);
+  if (renderer.xr.isPresenting) renderer.xr.setFoveation(next.foveation ?? 0.5);
   recenter();
 }
 
@@ -912,7 +914,7 @@ async function startAR() {
     });
     session.addEventListener('end', onSessionEnd);
     await renderer.xr.setSession(session);
-    renderer.xr.setFoveation(0.5);
+    renderer.xr.setFoveation(activeScene.foveation ?? 0.5);
     controls.enabled = false;
     applyPassthrough();
     overlay.classList.add('hidden');
@@ -1144,7 +1146,8 @@ renderer.setAnimationLoop(() => {
   const animDt = paused ? 0 : speedsOf(sc)[sc.speedIndex].d * dt;
   if (!sc.timeBased) anim += animDt;
   system.updateMatrixWorld(true);
-  sc.update(dt, { jd, anim, animDt, camPos, guides: guidesOn, elapsed });
+  sc.update(dt, { jd, anim, animDt, camPos, guides: guidesOn, elapsed, sky: milkyWay,
+    passthrough: renderer.xr.isPresenting && passthroughOn });
   system.updateMatrixWorld(true);
   sc.uniforms?.();
   updateOverlays(dt);

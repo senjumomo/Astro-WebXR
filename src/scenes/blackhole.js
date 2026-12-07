@@ -1,141 +1,217 @@
-// A supermassive black hole: an inky shadow, a Doppler-beamed accretion disk,
-// and the gravitationally lensed image of the disk's far side wrapping over
-// and under the shadow (the look made famous by "Interstellar").
+// A Gargantua-style black hole, ray traced in real time.
 //
-// It is an artistic but physically motivated approximation, not a ray tracer:
-// cheap enough to run in both eyes on a standalone headset.
+// Every pixel fires a light ray from your eye and bends it through curved
+// space-time (the Schwarzschild metric, integrated step by step). That
+// produces the "Interstellar" look for real rather than by painting it on:
+// the far side of the disk lifted over the top and bottom of the shadow,
+// the thin photon ring of light that has looped around the hole, and, in
+// full-space mode, the starry sky warped into an Einstein ring.
+//
+// Units inside the shader: the Schwarzschild radius r_s = 1.
 
 import * as THREE from 'three';
 
+const S = 0.03;          // metres per Schwarzschild radius
+const R_IN = 2.6;        // disk inner edge (r_s); the ISCO is 3 r_s
+const R_OUT = 12.0;      // disk outer edge
+const R_BOUND = 16.0;    // traced volume
+
 export function createBlackHoleScene(ctx) {
-  const R = 0.06; // apparent shadow radius in metres
   const root = new THREE.Group();
   const tilt = new THREE.Group();
-  tilt.rotation.x = 0.18;
-  tilt.rotation.z = -0.08;
+  tilt.rotation.x = 0.04;
+  tilt.rotation.z = -0.06;
   root.add(tilt);
 
-  // The shadow: pure black, so it blots out your room in mixed reality.
-  const shadow = new THREE.Mesh(new THREE.SphereGeometry(R, 96, 48), new THREE.MeshBasicMaterial({ color: 0x000000 }));
-  tilt.add(shadow);
+  const uniforms = {
+    uT: { value: 0 },
+    uSky: { value: 0 },
+    uSkyMap: { value: null },
+    uDirToSky: { value: new THREE.Matrix3() },
+  };
 
-  const NOISE = /* glsl */`
-    float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
-    float vnoise2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-      return mix(mix(hash12(i), hash12(i + vec2(1, 0)), f.x), mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), f.x), f.y); }
-    float fbm2(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { s += a * vnoise2(p); p *= 2.03; a *= 0.5; } return s; }
-    // Wrap-safe noise around the disk: sample on a circle.
-    float diskNoise(float r, float ang, float t) {
-      vec2 q = vec2(cos(ang), sin(ang));
-      return fbm2(q * 3.0 + vec2(r * 7.0, t)) * 0.6 + fbm2(q * 9.0 + vec2(r * 22.0, -t * 1.7)) * 0.4;
-    }
-    vec3 heat(float x) { // 0 = cool red, 1 = white-hot
-      return mix(mix(vec3(0.55, 0.08, 0.02), vec3(1.0, 0.45, 0.1), smoothstep(0.0, 0.45, x)),
-                 vec3(1.0, 0.93, 0.8), smoothstep(0.45, 1.0, x));
-    }`;
-
-  // Accretion disk
-  const inner = 1.35 * R, outer = 5.2 * R;
-  const diskMat = new THREE.ShaderMaterial({
-    uniforms: { uTime: ctx.sharedUniforms.uTime, uInner: { value: inner }, uOuter: { value: outer } },
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
     vertexShader: /* glsl */`
-      varying vec2 vP; varying vec3 vW; varying vec3 vTan;
+      varying vec3 vLocal;
+      varying vec3 vCam;
       void main() {
-        vP = position.xy;
-        vec4 w = modelMatrix * vec4(position, 1.0);
-        vW = w.xyz;
-        // Orbital direction (counter-clockwise seen from the disk's +normal).
-        vTan = normalize(mat3(modelMatrix) * vec3(-position.y, position.x, 0.0));
-        gl_Position = projectionMatrix * viewMatrix * w;
+        vLocal = position;
+        vCam = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz;
+        gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0);
       }`,
     fragmentShader: /* glsl */`
-      uniform float uTime; uniform float uInner; uniform float uOuter;
-      varying vec2 vP; varying vec3 vW; varying vec3 vTan;
-      ${NOISE}
-      void main() {
-        float r = length(vP);
-        float x = (r - uInner) / (uOuter - uInner);
-        float ang = atan(vP.y, vP.x);
-        // Keplerian shear: inner gas laps the outer gas.
-        float omega = 0.9 / pow(max(r / uInner, 1.0), 1.5);
-        float n = diskNoise(x, ang - uTime * omega, uTime * 0.05);
-        float streaks = 0.55 + 0.9 * pow(n, 1.6);
-        float temp = clamp(1.05 - x * 1.15 + (n - 0.5) * 0.35, 0.0, 1.0);
-        float fall = pow(1.0 - x, 1.6) * smoothstep(0.0, 0.04, x);
-        // Doppler beaming: the side swinging towards you is much brighter and bluer.
-        vec3 V = normalize(cameraPosition - vW);
-        float beta = dot(normalize(vTan), V) * 0.55;
-        float beam = pow(1.0 + beta, 3.5);
-        vec3 col = heat(clamp(temp + beta * 0.35, 0.0, 1.0)) * streaks * fall * beam * 2.2;
-        float a = clamp(fall * streaks, 0.0, 1.0);
-        gl_FragColor = vec4(col, a * 0.5);
-      }`,
-    ...ctx.glowBlend,
-    side: THREE.DoubleSide,
-  });
-  const disk = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 256, 24), diskMat);
-  disk.rotation.x = -Math.PI / 2;
-  tilt.add(disk);
+      uniform float uT;
+      uniform float uSky;
+      uniform sampler2D uSkyMap;
+      uniform mat3 uDirToSky;
+      varying vec3 vLocal;
+      varying vec3 vCam;
+      const float RIN = ${R_IN.toFixed(2)};
+      const float ROUT = ${R_OUT.toFixed(2)};
+      const float RB = ${R_BOUND.toFixed(2)};
+      const float PI = 3.14159265;
 
-  // Lensed far side + photon ring: a camera-facing billboard around the shadow.
-  const lensMat = new THREE.ShaderMaterial({
-    uniforms: { uTime: ctx.sharedUniforms.uTime, uR: { value: R }, uEdgeOn: { value: 1 }, uUp: { value: new THREE.Vector2(0, 1) } },
-    vertexShader: /* glsl */`
-      varying vec2 vP;
-      void main() { vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: /* glsl */`
-      uniform float uTime; uniform float uR; uniform float uEdgeOn; uniform vec2 uUp;
-      varying vec2 vP;
-      ${NOISE}
-      void main() {
-        float rho = length(vP) / uR;
-        if (rho < 0.98) discard;
-        vec2 d = normalize(vP);
-        float ang = atan(d.y, d.x);
-        // Where the disk's projected axis points: the lensed arcs bulge over its top and bottom.
-        float axis = abs(dot(d, uUp));
-        float arcWidth = mix(0.5, 0.75, uEdgeOn);
-        float arc = smoothstep(1.0 + arcWidth, 1.06, rho) * smoothstep(0.99, 1.08, rho);
-        float n = diskNoise(rho * 0.3, ang - uTime * 0.6, uTime * 0.05);
-        float lens = arc * (0.25 + 0.75 * mix(1.0, pow(axis, 0.7), uEdgeOn)) * (0.6 + 0.8 * n);
-        float photon = exp(-pow((rho - 1.02) * 38.0, 2.0)) * 1.4;
-        float halo = exp(-(rho - 1.0) * 2.2) * 0.12;
-        vec3 col = heat(0.75) * lens * 1.8 + vec3(1.0, 0.86, 0.66) * photon + vec3(1.0, 0.6, 0.3) * halo;
-        float a = clamp(lens + photon + halo, 0.0, 1.0);
-        gl_FragColor = vec4(col, a * 0.5);
-      }`,
-    ...ctx.glowBlend,
-  });
-  const lens = new THREE.Mesh(new THREE.PlaneGeometry(R * 4.2, R * 4.2), lensMat);
-  lens.renderOrder = 5;
-  root.add(lens);
+      float hash13(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+      float vnoise(vec3 p) {
+        vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(mix(hash13(i), hash13(i + vec3(1,0,0)), f.x), mix(hash13(i + vec3(0,1,0)), hash13(i + vec3(1,1,0)), f.x), f.y),
+                   mix(mix(hash13(i + vec3(0,0,1)), hash13(i + vec3(1,0,1)), f.x), mix(hash13(i + vec3(0,1,1)), hash13(i + vec3(1,1,1)), f.x), f.y), f.z);
+      }
+      // Streaky gas: fine in radius, stretched along the orbit.
+      float streaks(float r, float phi) {
+        vec3 q = vec3(cos(phi) * 1.6, sin(phi) * 1.6, r * 2.2);
+        float n = vnoise(q * vec3(1.0, 1.0, 3.0)) * 0.5 + vnoise(q * vec3(2.1, 2.1, 9.0)) * 0.3 + vnoise(q * vec3(4.3, 4.3, 23.0)) * 0.2;
+        // Larger clumps of brighter and darker gas.
+        float clump = vnoise(q * vec3(0.9, 0.9, 0.7) + 11.0);
+        return n * (0.55 + 0.9 * clump);
+      }
+      // Keplerian shear, cross-faded between two phases so the streaks never wind up forever.
+      float diskTexture(float r, float phi) {
+        float omega = 2.2 * pow(r, -1.5);
+        float T = 30.0;
+        float t1 = mod(uT, T), t2 = mod(uT + T * 0.5, T);
+        float w = abs(t1 / T * 2.0 - 1.0);
+        return mix(streaks(r, phi - omega * t1), streaks(r + 7.0, phi - omega * t2), 1.0 - w);
+      }
 
-  // Faint glow around it all.
+      vec4 diskColour(vec3 q, vec3 dir) {
+        float r = length(q.xz);
+        float x = (r - RIN) / (ROUT - RIN);
+        float phi = atan(q.z, q.x);
+        float n = diskTexture(r, phi);
+        // Novikov-Thorne-like temperature profile.
+        float temp = pow(RIN / r, 0.75) * pow(max(1.0 - sqrt(RIN * 0.92 / r), 0.0), 0.25) * 2.2;
+        // Mild Doppler beaming (Interstellar's Gargantua left it out; a hint keeps it physical).
+        vec3 vel = normalize(vec3(-q.z, 0.0, q.x));
+        float beta = sqrt(0.5 / max(r - 1.0, 0.6));
+        float g = sqrt(1.0 - beta * beta) / (1.0 - beta * dot(vel, -dir));
+        float beam = mix(1.0, pow(g, 3.0), 0.3);
+        float grav = sqrt(max(1.0 - 1.0 / r, 0.0));
+        float I = temp * beam * grav * (0.45 + 1.1 * n * n);
+        float edge = smoothstep(0.0, 0.035, x) * smoothstep(1.0, 0.55, x);
+        vec3 hot = vec3(1.0, 0.96, 0.9), warm = vec3(1.0, 0.72, 0.4), cool = vec3(0.8, 0.36, 0.12);
+        vec3 col = mix(cool, warm, smoothstep(0.08, 0.5, I));
+        col = mix(col, hot, smoothstep(0.35, 1.0, I));
+        float a = clamp(edge * (0.55 + 0.6 * n) * smoothstep(0.0, 0.25, I) * 1.4, 0.0, 1.0);
+        return vec4(col * I * 1.9 * edge, a);
+      }
+
+      vec3 skyColour(vec3 d) {
+        vec3 s = normalize(uDirToSky * d);
+        float theta = acos(clamp(s.y, -1.0, 1.0));
+        float phi = atan(s.z, -s.x);
+        vec2 uv = vec2(fract(phi / (2.0 * PI)), 1.0 - theta / PI);
+        return texture2D(uSkyMap, uv).rgb * vec3(0.565, 0.596, 0.659);
+      }
+
+      void main() {
+        vec3 ro = vCam;
+        vec3 rd = normalize(vLocal - vCam);
+        // Enter the traced sphere (or start at the eye if you are inside it).
+        float b = dot(ro, rd);
+        float c = dot(ro, ro) - RB * RB;
+        float disc = b * b - c;
+        if (disc < 0.0) discard;
+        float tEnter = max(-b - sqrt(disc), 0.0);
+        vec3 p = ro + rd * tEnter;
+        vec3 v = rd;
+        vec3 L = cross(p, v);
+        float h2 = dot(L, L);
+        float impact = sqrt(h2);
+
+        vec3 col = vec3(0.0);
+        float alpha = 0.0;
+        bool captured = false;
+
+        // Rays that pass far outside the disk barely bend: skip the march.
+        if (impact < ROUT + 1.5) {
+          for (int i = 0; i < 220; i++) {
+            float r = length(p);
+            if (r < 1.0) { captured = true; break; }
+            float dt = clamp(0.07 * r * r / (r + 1.5), 0.02, 0.9);
+            float r2 = r * r;
+            vec3 a0 = -1.5 * h2 * p / (r2 * r2 * r);
+            vec3 pn = p + v * dt + 0.5 * a0 * dt * dt;
+            float rn = length(pn);
+            float rn2 = rn * rn;
+            vec3 a1 = -1.5 * h2 * pn / (rn2 * rn2 * rn);
+            v += 0.5 * (a0 + a1) * dt;
+            // Crossing the disk plane?
+            if (p.y * pn.y <= 0.0 && p.y != pn.y) {
+              vec3 q = mix(p, pn, p.y / (p.y - pn.y));
+              float rq = length(q.xz);
+              if (rq > RIN && rq < ROUT) {
+                vec4 dc = diskColour(q, normalize(v));
+                col += (1.0 - alpha) * dc.rgb;
+                alpha += (1.0 - alpha) * dc.a;
+                if (alpha > 0.985) break;
+              }
+            }
+            p = pn;
+            if (rn > RB && dot(p, v) > 0.0) break;
+          }
+        } else {
+          // Weak-field deflection towards the hole: 2 r_s / b.
+          vec3 toward = normalize(-(p - dot(p, v) * v));
+          v = normalize(v + toward * (2.0 / impact));
+        }
+
+        if (captured) {
+          alpha = 1.0;
+        } else if (uSky > 0.5) {
+          // Full-space mode: show the lensed sky, faded out where the traced
+          // volume ends so it joins the real (unlensed) sky behind.
+          float fade = 1.0 - smoothstep(0.55, 0.95, impact / RB);
+          col += (1.0 - alpha) * skyColour(normalize(v)) * fade;
+          alpha += (1.0 - alpha) * fade;
+        }
+        gl_FragColor = vec4(col, alpha);
+      }`,
+    side: THREE.BackSide,
+    transparent: true,
+    depthWrite: false,
+    // Premultiplied: the shadow is opaque black, the disk glows over your room.
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: THREE.OneFactor,
+    blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+  });
+  const volume = new THREE.Mesh(new THREE.SphereGeometry(R_BOUND, 48, 32), mat);
+  volume.scale.setScalar(S);
+  volume.frustumCulled = false;
+  tilt.add(volume);
+
+  // Soft glare around the disk.
   const halo = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: ctx.glowTexture(), color: 0xff9050, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false, opacity: 0.35,
+    map: ctx.glowTexture(), color: 0xffa060, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false, opacity: 0.18,
   }));
-  halo.scale.setScalar(R * 14);
+  halo.scale.setScalar(R_OUT * S * 2.4);
+  halo.renderOrder = -1;
   root.add(halo);
 
   // Guides: the disk's spin axis.
   const guides = new THREE.Group();
   const axis = new THREE.Line(
-    new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, -R * 4, 0), new THREE.Vector3(0, R * 4, 0)]),
-    new THREE.LineDashedMaterial({ color: 0x9fc2ff, dashSize: 0.008, gapSize: 0.006, transparent: true, opacity: 0.6, toneMapped: false }),
+    new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, -R_BOUND * S, 0), new THREE.Vector3(0, R_BOUND * S, 0)]),
+    new THREE.LineDashedMaterial({ color: 0x9fc2ff, dashSize: 0.008, gapSize: 0.006, transparent: true, opacity: 0.5, toneMapped: false }),
   );
   axis.computeLineDistances();
   guides.add(axis);
   tilt.add(guides);
 
+  const m3 = new THREE.Matrix3();
   const scene = {
     id: 'blackhole',
     title: 'Black Hole',
-    blurb: 'Warped light around Sgr A*',
+    blurb: 'Gargantua-style, ray traced',
     accent: '#ff8a3d',
     thumb: drawBlackHoleThumb,
     root,
-    radius: outer,
+    radius: R_OUT * S,
     xrScale: 1.6,
+    foveation: 1, // the ray tracer is heavy: shade the periphery at lower rate
     placement: 'standing',
     timeBased: false,
     pickMeshes: [],
@@ -143,33 +219,34 @@ export function createBlackHoleScene(ctx) {
     guides,
     statusTitle: 'Supermassive black hole',
     update(dt, env) {
-      // Face the lensing billboard to you and orient its arcs to the disk.
-      lens.lookAt(env.camPos);
-      lens.updateMatrixWorld();
-      const n = new THREE.Vector3(0, 1, 0).applyQuaternion(tilt.getWorldQuaternion(new THREE.Quaternion()));
-      const toCam = env.camPos.clone().sub(root.getWorldPosition(new THREE.Vector3())).normalize();
-      lensMat.uniforms.uEdgeOn.value = 1 - Math.abs(n.dot(toCam));
-      const inv = new THREE.Matrix4().copy(lens.matrixWorld).invert();
-      const nLocal = n.clone().transformDirection(inv);
-      const up = new THREE.Vector2(nLocal.x, nLocal.y);
-      if (up.lengthSq() > 1e-6) lensMat.uniforms.uUp.value.copy(up.normalize());
+      uniforms.uT.value = env.anim;
+      const sky = env.sky;
+      const ready = !!sky?.material.map;
+      uniforms.uSky.value = ready && !env.passthrough ? 1 : 0;
+      if (ready) {
+        uniforms.uSkyMap.value = sky.material.map;
+        // Directions in the traced volume -> directions in the sky sphere's frame.
+        volume.updateWorldMatrix(true, false);
+        sky.updateWorldMatrix(true, false);
+        uniforms.uDirToSky.value.setFromMatrix4(sky.matrixWorld).invert().multiply(m3.setFromMatrix4(volume.matrixWorld));
+      }
     },
   };
 
   const spots = [
-    [new THREE.Vector3(0, 0, R * 1.03), {
-      name: 'Event horizon', label: 'Shadow', type: 'Sagittarius A*, the Milky Way’s black hole',
-      stats: ['Mass: ~4.3 million Suns', 'Horizon diameter: ~25 million km', 'Distance: ~26,700 light-years'],
+    [new THREE.Vector3(0, -0.6 * S, 2.2 * S), {
+      name: 'Event horizon', label: 'Shadow', type: 'The point of no return',
+      stats: ['The black disc is ~2.6× wider than the horizon itself', 'Light that gets closer than 1.5 horizon radii spirals in', 'Like Sagittarius A*: ~4.3 million Suns'],
       fact: 'Nothing, not even light, escapes from inside the horizon.',
     }],
-    [new THREE.Vector3(outer * 0.62, 0, 0), {
+    [new THREE.Vector3(R_OUT * S * 0.62, 0, 0), {
       name: 'Accretion disk', type: 'Gas spiralling inwards',
-      stats: ['Inner edge moves at a sizeable fraction of light speed', 'Heated to millions of degrees', 'The side coming towards you looks brighter (Doppler beaming)'],
-      fact: 'Sgr A*’s real disk is dim; this shows a bright, quasar-like disk for clarity.',
+      stats: ['Inner edge orbits at about half the speed of light', 'Heated to millions of degrees', 'Thin and flat, like Saturn’s rings'],
+      fact: 'Interstellar’s Gargantua was rendered with these same equations.',
     }],
-    [new THREE.Vector3(0, R * 1.35, 0), {
+    [new THREE.Vector3(0, 3.6 * S, 0), {
       name: 'Lensed light', label: 'Photon ring', type: 'Gravity bending light',
-      stats: ['The arc over the top is the far side of the disk', 'The thin bright ring is light that looped around the hole'],
+      stats: ['The arc over the top is the far side of the disk', 'Its underside appears below the shadow', 'The thin bright ring is light that looped around the hole'],
       fact: 'Space is curved so strongly here that you can see behind the black hole.',
     }],
   ];
@@ -186,21 +263,37 @@ export function drawBlackHoleThumb(c, w, h) {
   c.fillStyle = '#05040a';
   c.fillRect(0, 0, w, h);
   const cx = w / 2, cy = h / 2;
+  // Lensed far side arching over and under the shadow.
   c.save();
   c.translate(cx, cy);
-  c.scale(1, 0.28);
-  for (let r = 120; r > 40; r -= 2) {
-    c.strokeStyle = `rgba(255,${120 + (120 - r)},${40 + (120 - r) * 0.8},${0.08 + (120 - r) / 160})`;
+  c.scale(1, 0.85);
+  for (let i = 0; i < 18; i++) {
+    c.strokeStyle = `rgba(255,${170 + i * 4},${90 + i * 6},${0.05 + i * 0.03})`;
+    c.lineWidth = 2;
+    c.beginPath(); c.arc(0, 0, 62 - i * 1.1, 0, Math.PI * 2); c.stroke();
+  }
+  c.restore();
+  // Disk seen nearly edge-on.
+  c.save();
+  c.translate(cx, cy);
+  c.scale(1, 0.1);
+  for (let r = 150; r > 44; r -= 2) {
+    c.strokeStyle = `rgba(255,${140 + (150 - r) * 0.9},${60 + (150 - r) * 1.2},${0.05 + (150 - r) / 140})`;
     c.lineWidth = 3;
     c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.stroke();
   }
   c.restore();
-  c.strokeStyle = 'rgba(255,200,140,0.9)';
-  c.lineWidth = 6;
-  c.beginPath(); c.arc(cx, cy, 46, Math.PI * 1.05, Math.PI * 1.95); c.stroke();
   c.fillStyle = '#000';
   c.beginPath(); c.arc(cx, cy, 40, 0, Math.PI * 2); c.fill();
   c.strokeStyle = 'rgba(255,240,210,0.95)';
-  c.lineWidth = 2;
-  c.beginPath(); c.arc(cx, cy, 41, 0, Math.PI * 2); c.stroke();
+  c.lineWidth = 1.5;
+  c.beginPath(); c.arc(cx, cy, 42, 0, Math.PI * 2); c.stroke();
+  // Front of the disk across the shadow.
+  c.save();
+  c.translate(cx, cy);
+  c.scale(1, 0.1);
+  c.strokeStyle = 'rgba(255,220,170,0.9)';
+  c.lineWidth = 14;
+  c.beginPath(); c.arc(0, 0, 70, 0, Math.PI); c.stroke();
+  c.restore();
 }
