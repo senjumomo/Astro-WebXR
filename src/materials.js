@@ -29,7 +29,7 @@ export function setMaxAnisotropy(n) { maxAnisotropy = n; }
 // Loads assets/textures/<name> and hands the ready texture to onReady. The
 // procedural placeholder stays in use until then (and if the file fails).
 export function loadTexture(name, onReady, { srgb = true } = {}) {
-  loader.load(`assets/textures/${name}`, (tex) => {
+  loader.load(`assets/textures/${name}?v=4`, (tex) => {
     tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     tex.anisotropy = maxAnisotropy;
     onReady(tex);

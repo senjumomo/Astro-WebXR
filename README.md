@@ -69,3 +69,10 @@ recompressed for this app, and the Earth specular map was inverted into a roughn
 
 Pluto's map is NASA/JHUAPL/SwRI's New Horizons global colour map (PIA11707, public domain).
 New Horizons never saw Pluto's southern third, so that area is filled with mirrored northern terrain.
+
+## Releasing an update
+
+Browsers (the Quest Browser especially) cache the page's modules and textures.
+When you change anything, bump the `?v=` number everywhere it appears
+(`index.html`, the imports at the top of `src/main.js`, and `loadTexture` in
+`src/materials.js`) and the "Build" line in `index.html`.

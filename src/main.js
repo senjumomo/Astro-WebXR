@@ -3,13 +3,13 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js';
-import { planetTexture, saturnRingTexture, glowTexture } from './textures.js';
+} from './bodies.js?v=4';
+import { planetTexture, saturnRingTexture, glowTexture } from './textures.js?v=4';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
-} from './materials.js';
-import { Button, TextPanel, makeLabel } from './ui.js';
+} from './materials.js?v=4';
+import { Button, TextPanel, makeLabel } from './ui.js?v=4';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
