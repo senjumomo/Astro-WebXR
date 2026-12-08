@@ -3,23 +3,24 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=11';
-import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=11';
+} from './bodies.js?v=12';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=12';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
   makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
-} from './materials.js?v=11';
-import { Button, Card, TextPanel, makeLabel } from './ui.js?v=11';
-import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=11';
-import { createGalaxyScene } from './scenes/galaxy.js?v=11';
-import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=11';
-import { createAndromedaScene } from './scenes/andromeda.js?v=11';
-import { createSupernovaScene } from './scenes/supernova.js?v=11';
-import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=11';
-import { createSunScene, drawSunThumb } from './scenes/sun.js?v=11';
-import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=11';
-import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=11';
+} from './materials.js?v=12';
+import { Button, Card, TextPanel, makeLabel } from './ui.js?v=12';
+import { LowResRenderer } from './lowres.js?v=12';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=12';
+import { createGalaxyScene } from './scenes/galaxy.js?v=12';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=12';
+import { createAndromedaScene } from './scenes/andromeda.js?v=12';
+import { createSupernovaScene } from './scenes/supernova.js?v=12';
+import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=12';
+import { createSunScene, drawSunThumb } from './scenes/sun.js?v=12';
+import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=12';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=12';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
@@ -39,6 +40,19 @@ setMaxAnisotropy(renderer.capabilities.getMaxAnisotropy());
 
 const scene = new THREE.Scene();
 const SPACE_BG = new THREE.Color(0x010207);
+
+// The black hole's ray tracer runs at reduced resolution, chosen from the frame
+// rate. ?res=0.5 (1, 0.75, 0.5 or 0.35) pins a fixed scale instead.
+const lowRes = new LowResRenderer(renderer, scene);
+const RES_PARAM = new URLSearchParams(location.search).get('res');
+const RES_LEVEL = { '1': 0, '0.75': 1, '0.5': 2, '0.35': 3 }[RES_PARAM];
+if (RES_LEVEL !== undefined) { lowRes.auto = false; lowRes.reset(RES_LEVEL, RES_LEVEL); }
+
+// The Quest's own browser renders on the headset; any other browser (Chrome
+// or Edge on a PC, streaming through Virtual Desktop, Air Link or SteamVR)
+// renders on the computer's GPU.
+const IS_STANDALONE = /OculusBrowser|Quest|Pico|Wolvic/i.test(navigator.userAgent);
+let sessionMode = null; // 'immersive-ar' | 'immersive-vr' while in a session
 scene.background = SPACE_BG;
 
 const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.005, 400);
@@ -588,7 +602,7 @@ function drawSolarThumb(c, w, h) {
 const sceneCtx = {
   version: ASSET_VERSION, loadTexture, makeLabel, makePoints, makePointsMaterial, PointBuffer, fbm, glowBlend,
   makeHotspot, glowTexture, makeEarthMaterial, makeAtmosphere, surfaceMaterial, planetTexture, heliocentric,
-  sharedUniforms, onSceneBuilt: () => {},
+  sharedUniforms, lowRes, onSceneBuilt: () => {},
 };
 const SCENE_LIST = [
   { id: 'solar', make: () => solarScene },
@@ -645,7 +659,7 @@ function setScene(id) {
   next.onEnter?.();
   statusKey = '';
   pickerOpen(false);
-  if (renderer.xr.isPresenting) renderer.xr.setFoveation(next.foveation ?? 0.5);
+  if (renderer.xr.isPresenting) renderer.xr.setFoveation(foveationFor(next));
   recenter();
 }
 
@@ -964,28 +978,39 @@ const statusText = document.getElementById('xr-status');
 // Passthrough on: your room is the backdrop. Off: the starry sky and Milky Way
 // surround you and the room disappears, like full VR. Remembered between visits.
 let passthroughOn = localStorage.getItem('astro-passthrough') !== 'off';
+// VR sessions have no camera feed, so space always surrounds you there.
+const passthroughActive = () => passthroughOn && sessionMode !== 'immersive-vr';
 function applyPassthrough() {
-  buttons.passthrough.set({ active: passthroughOn });
+  buttons.passthrough.set({ active: passthroughActive() });
   if (!renderer.xr.isPresenting) return;
-  scene.background = passthroughOn ? null : SPACE_BG;
-  sky.visible = !passthroughOn;
+  scene.background = passthroughActive() ? null : SPACE_BG;
+  sky.visible = !passthroughActive();
 }
 function setPassthrough(on) {
+  if (sessionMode === 'immersive-vr') return;
   passthroughOn = on;
   try { localStorage.setItem('astro-passthrough', on ? 'on' : 'off'); } catch {}
   applyPassthrough();
 }
 applyPassthrough();
 
-async function startAR() {
+// Foveation only pays on the headset's own GPU; a PC renders everything sharp.
+function foveationFor(sc) {
+  return IS_STANDALONE ? (sc.foveation ?? 0.5) : 0;
+}
+
+async function startXR(mode) {
   try {
-    const session = await navigator.xr.requestSession('immersive-ar', {
+    const session = await navigator.xr.requestSession(mode, {
       requiredFeatures: ['local-floor'],
       optionalFeatures: ['hand-tracking'],
     });
+    sessionMode = mode;
     session.addEventListener('end', onSessionEnd);
+    // On a PC the volume starts sharp; on the headset at half resolution.
+    if (lowRes.auto) lowRes.reset(IS_STANDALONE ? 2 : 0);
     await renderer.xr.setSession(session);
-    renderer.xr.setFoveation(activeScene.foveation ?? 0.5);
+    renderer.xr.setFoveation(foveationFor(activeScene));
     controls.enabled = false;
     applyPassthrough();
     overlay.classList.add('hidden');
@@ -993,11 +1018,15 @@ async function startAR() {
     pickerOpen(true);
   } catch (err) {
     console.error(err);
-    statusText.textContent = `Could not start mixed reality: ${err.message}`;
+    sessionMode = null;
+    statusText.textContent = `Could not start ${mode === 'immersive-vr' ? 'VR' : 'mixed reality'}: ${err.message}`;
   }
 }
 
 function onSessionEnd() {
+  sessionMode = null;
+  if (lowRes.auto) lowRes.reset(0);
+  applyPassthrough();
   scene.background = SPACE_BG;
   sky.visible = true;
   controls.enabled = true;
@@ -1006,13 +1035,25 @@ function onSessionEnd() {
   recenter();
 }
 
+const enterVRButton = document.getElementById('enter-vr');
 if (navigator.xr) {
-  navigator.xr.isSessionSupported('immersive-ar').then((ok) => {
-    if (ok) {
-      enterButton.disabled = false;
+  Promise.all([
+    navigator.xr.isSessionSupported('immersive-ar').catch(() => false),
+    navigator.xr.isSessionSupported('immersive-vr').catch(() => false),
+  ]).then(([ar, vr]) => {
+    if (ar) enterButton.disabled = false;
+    if (vr) {
+      enterVRButton.hidden = false;
+      enterVRButton.textContent = IS_STANDALONE ? 'Enter VR (no passthrough)' : 'Enter PC VR';
+    }
+    if (ar) {
       statusText.textContent = 'Ready. Put on your headset and step in.';
+    } else if (vr) {
+      enterButton.hidden = true;
+      enterVRButton.classList.add('primary');
+      statusText.textContent = 'PC VR ready: your GPU renders the scenes and streams them to the headset (Virtual Desktop, Air Link or SteamVR). Mixed reality needs the Meta Quest Browser.';
     } else {
-      statusText.textContent = 'Mixed reality isn’t available in this browser. Open this page in the Meta Quest Browser. Meanwhile, explore the desktop preview.';
+      statusText.textContent = 'Mixed reality isn’t available in this browser. Open this page in the Meta Quest Browser, or connect a headset to this PC (Virtual Desktop, Air Link or SteamVR) for PC VR. Meanwhile, explore the desktop preview.';
     }
   });
 } else {
@@ -1020,7 +1061,8 @@ if (navigator.xr) {
     ? 'WebXR isn’t supported here. Open this page in the Meta Quest Browser. Meanwhile, explore the desktop preview.'
     : 'WebXR needs HTTPS. Serve this page over https:// (or localhost) and open it in the Meta Quest Browser.';
 }
-enterButton.addEventListener('click', startAR);
+enterButton.addEventListener('click', () => startXR('immersive-ar'));
+enterVRButton.addEventListener('click', () => startXR('immersive-vr'));
 
 const loadingText = document.getElementById('loading');
 loadingManager.onProgress = (url, loaded, total) => {
@@ -1190,7 +1232,8 @@ function updatePointers() {
 
 renderer.setAnimationLoop(() => {
   timer.update();
-  const dt = Math.min(timer.getDelta(), 0.1);
+  const rawDt = timer.getDelta();
+  const dt = Math.min(rawDt, 0.1);
   elapsed += dt;
   sunMaterial.uniforms.uTime.value = elapsed;
   corona.material.uniforms.uTime.value = elapsed;
@@ -1220,7 +1263,7 @@ renderer.setAnimationLoop(() => {
   if (!sc.timeBased) anim += animDt;
   system.updateMatrixWorld(true);
   sc.update(dt, { jd, anim, animDt, camPos, guides: guidesOn, elapsed, sky: milkyWay,
-    passthrough: renderer.xr.isPresenting && passthroughOn });
+    passthrough: renderer.xr.isPresenting && passthroughActive() });
   system.updateMatrixWorld(true);
   sc.uniforms?.();
   updateOverlays(dt);
@@ -1229,6 +1272,9 @@ renderer.setAnimationLoop(() => {
   for (const b of buttonList) b.update(dt);
   updateStatus();
 
+  lowRes.track(rawDt);
+  if (!renderer.xr.isPresenting) camera.updateMatrixWorld();
+  lowRes.render(camera);
   renderer.render(scene, camera);
 });
 
@@ -1249,7 +1295,7 @@ setScene(SCENE_LIST.some((e) => e.id === startScene) ? startScene : 'solar');
 // Test hook: ?debug exposes internals for automated screenshots.
 if (new URLSearchParams(window.location.search).has('debug')) {
   window.__astro = {
-    THREE, renderer, sky, scene, camera, controls, bodies, system, setPaused, select, setScene, pickerOpen, cards, picker,
+    THREE, renderer, sky, lowRes, scene, camera, controls, bodies, system, setPaused, select, setScene, pickerOpen, cards, picker,
     get active() { return activeScene; }, setJD: (v) => { jd = v; },
   };
 }

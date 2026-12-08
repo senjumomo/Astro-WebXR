@@ -262,6 +262,8 @@ export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = t
   const volume = new THREE.Mesh(new THREE.SphereGeometry(R_BOUND, 48, 32), mat);
   volume.scale.setScalar(scale);
   volume.frustumCulled = false;
+  // Traced at reduced resolution when the app provides it (see lowres.js).
+  ctx.lowRes?.add(volume);
   const m3 = new THREE.Matrix3();
   return {
     volume,

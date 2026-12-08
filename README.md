@@ -52,7 +52,8 @@ WebXR needs a secure context (HTTPS or `localhost`).
 
 **GitHub Pages (easiest):** in the repo's *Settings → Pages*, set *Source* to
 **GitHub Actions**. Each push to `main` deploys via `.github/workflows/pages.yml`.
-Open the Pages URL in the Quest Browser and press **Enter mixed reality**.
+Open the Pages URL in the Quest Browser and press **Enter mixed reality**
+(or **Enter VR** for a fully virtual session).
 
 **Local, over USB:**
 
@@ -62,6 +63,27 @@ adb reverse tcp:8080 tcp:8080   # Quest connected with developer mode on
 ```
 
 Then open `http://localhost:8080` in the Quest Browser.
+
+**PC VR (Virtual Desktop, Air Link, Quest Link or SteamVR):** your PC's GPU renders
+everything and streams it to the headset, so the heavy scenes (black hole, quasar,
+Sun) run at full resolution with no foveation. It is VR only: desktop browsers have
+no passthrough, so space surrounds you.
+
+1. Connect the headset to the PC (for Virtual Desktop: open it on the Quest and connect
+   to the Streamer). The browser talks to the headset through the PC's active OpenXR
+   runtime: Virtual Desktop's own (VDXR, chosen in the Streamer's settings), SteamVR,
+   or the Meta Quest Link app.
+2. On the PC, open the site in Chrome or Edge and press **Enter PC VR**.
+3. Put the headset on. Controllers, the floating panel and hand tracking work as in MR.
+
+## Performance
+
+- The black hole's ray tracer (also used by the quasar) runs at reduced resolution and
+  is upscaled. The scale adapts to the frame rate: on the Quest it starts at half
+  resolution and drops further, or climbs back to full, as frames allow; on a PC it
+  starts at full. Add `?res=1`, `0.75`, `0.5` or `0.35` to pin a scale.
+- Fixed foveated rendering is on in the headset (strongest in the heaviest scenes) and
+  off on a PC.
 
 ## Layout
 
@@ -77,6 +99,7 @@ src/atmosphere.js scattering atmosphere and aurora shaders
 src/scenes/       one module per scene
 assets/textures/  photographic planet maps
 src/ui.js         canvas-texture buttons, panels and labels
+src/lowres.js     reduced-resolution volume rendering with automatic scale
 vendor/three/     Three.js r187 (MIT)
 ```
 
