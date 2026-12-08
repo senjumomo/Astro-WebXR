@@ -86,6 +86,10 @@ no passthrough, so space surrounds you.
   Earth's scattering samples; and triples the stars in the Milky Way and Andromeda.
   `?quality=high` or `?quality=standard` overrides. The landing page shows the level
   and GPU in use.
+- Bloom (high quality): the Sun, the black hole's disk and the quasar's jets glow, with
+  light spilling softly around them. It works in VR: the glowing objects are drawn
+  again per eye into a small HDR image, blurred down and back up a mip chain, and
+  added over that eye's view. `?bloom=1` or `?bloom=0` overrides.
 - Fixed foveated rendering is on in the headset (strongest in the heaviest scenes) and
   off on a PC.
 
@@ -103,6 +107,7 @@ src/atmosphere.js scattering atmosphere and aurora shaders
 src/scenes/       one module per scene
 assets/textures/  photographic planet maps
 src/ui.js         canvas-texture buttons, panels and labels
+src/bloom.js      selective HDR bloom that works per eye in WebXR
 vendor/three/     Three.js r187 (MIT)
 ```
 

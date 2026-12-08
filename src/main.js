@@ -3,23 +3,24 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=17';
-import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=17';
+} from './bodies.js?v=18';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=18';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
   makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
-} from './materials.js?v=17';
-import { Button, Card, TextPanel, makeLabel } from './ui.js?v=17';
-import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=17';
-import { createGalaxyScene } from './scenes/galaxy.js?v=17';
-import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=17';
-import { createAndromedaScene } from './scenes/andromeda.js?v=17';
-import { createSupernovaScene } from './scenes/supernova.js?v=17';
-import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=17';
-import { createSunScene, drawSunThumb } from './scenes/sun.js?v=17';
-import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=17';
-import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=17';
+} from './materials.js?v=18';
+import { Button, Card, TextPanel, makeLabel } from './ui.js?v=18';
+import { Bloom } from './bloom.js?v=18';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=18';
+import { createGalaxyScene } from './scenes/galaxy.js?v=18';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=18';
+import { createAndromedaScene } from './scenes/andromeda.js?v=18';
+import { createSupernovaScene } from './scenes/supernova.js?v=18';
+import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=18';
+import { createSunScene, drawSunThumb } from './scenes/sun.js?v=18';
+import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=18';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=18';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
@@ -64,6 +65,13 @@ const QUALITY = (() => {
   return q === 'high' || q === 'standard' ? q : (IS_STANDALONE ? 'standard' : 'high');
 })();
 const HIGH = QUALITY === 'high';
+
+// Bloom around the Sun and the black hole: on with high quality; ?bloom=1|0 overrides.
+const bloom = new Bloom(renderer, scene);
+{
+  const b = new URLSearchParams(location.search).get('bloom');
+  bloom.enabled = b === '1' ? true : b === '0' ? false : HIGH;
+}
 scene.background = SPACE_BG;
 
 const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.005, 400);
@@ -129,6 +137,7 @@ const sunProm = makeProminences(SUN_RADIUS, [
 ], 500);
 sunProm.points.material.uniforms.uViewportH = sharedUniforms.uViewportH;
 sunMesh.add(sunProm.points);
+bloom.add(sunMesh, { deep: true });
 const corona = makeSunCorona(SUN_RADIUS, 4.5, 0.8);
 solarRoot.add(corona);
 const sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({
@@ -613,7 +622,7 @@ function drawSolarThumb(c, w, h) {
 const sceneCtx = {
   version: ASSET_VERSION, loadTexture, makeLabel, makePoints, makePointsMaterial, PointBuffer, fbm, glowBlend,
   makeHotspot, glowTexture, makeEarthMaterial, makeAtmosphere, surfaceMaterial, planetTexture, heliocentric,
-  sharedUniforms, quality: QUALITY, onSceneBuilt: () => {},
+  sharedUniforms, quality: QUALITY, bloom, onSceneBuilt: () => {},
 };
 const SCENE_LIST = [
   { id: 'solar', make: () => solarScene },
@@ -663,7 +672,7 @@ function setScene(id, { immediate = false } = {}) {
   pendingScene = id;
   if (immediate || next.compiled) { showScene(next, id); return; }
   pickerOpen(false);
-  renderer.compileAsync(next.root, camera, scene)
+  Promise.all([renderer.compileAsync(next.root, camera, scene), bloom.precompile(next.root, camera)])
     .catch((err) => console.warn('Shader precompile failed', err))
     .then(() => {
       next.compiled = true;
@@ -689,6 +698,8 @@ function showScene(next, id) {
   statusKey = '';
   pickerOpen(false);
   if (renderer.xr.isPresenting) renderer.xr.setFoveation(foveationFor(next));
+  bloom.strength = next.bloom?.strength ?? 0.7;
+  bloom.threshold = next.bloom?.threshold ?? 0.55;
   recenter();
 }
 
@@ -1356,6 +1367,7 @@ renderer.setAnimationLoop(() => {
   const logFrame = renderer.xr.isPresenting && (++xrFrames <= 3 || xrFrames === 10 || xrFrames === 60
     || performance.now() - xrLastLog > 3000);
   if (logFrame) xrLog(`frame ${xrFrames} start`);
+  bloom.render(camera);
   renderer.render(scene, camera);
   if (logFrame) {
     xrLastLog = performance.now();

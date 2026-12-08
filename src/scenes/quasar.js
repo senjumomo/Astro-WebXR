@@ -8,7 +8,7 @@
 // quasar's engine.
 
 import * as THREE from 'three';
-import { makeBlackHole, QUASAR_DISK } from './blackhole.js?v=17';
+import { makeBlackHole, QUASAR_DISK } from './blackhole.js?v=18';
 
 const S = 0.011;           // metres per Schwarzschild radius
 const JET = 0.72;          // jet length (m)
@@ -214,6 +214,7 @@ export function createQuasarScene(ctx) {
     jet.rotation.z = dir > 0 ? 0 : Math.PI;
     jet.renderOrder = 2;
     engine.add(jet);
+    ctx.bloom?.add(jet);
   }
 
   // --- Radio lobes: billowing clouds where the jets slam into space -------
@@ -264,6 +265,7 @@ export function createQuasarScene(ctx) {
     root,
     radius: 0.45,
     xrScale: 1,
+    bloom: { strength: 0.3, threshold: 0.75 },
     foveation: 1,
     placement: 'standing',
     timeBased: false,

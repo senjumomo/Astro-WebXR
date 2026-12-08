@@ -54,6 +54,7 @@ export function createBlackHoleScene(ctx) {
     root,
     radius: R_OUT * S,
     xrScale: 1.6,
+    bloom: { strength: 0.28, threshold: 0.8 },
     foveation: 1, // the ray tracer is heavy: shade the periphery at lower rate
     placement: 'standing',
     timeBased: false,
@@ -286,6 +287,7 @@ export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = t
   const volume = new THREE.Mesh(new THREE.SphereGeometry(R_BOUND, 48, 32), mat);
   volume.scale.setScalar(scale);
   volume.frustumCulled = false;
+  ctx.bloom?.add(volume);
   const m3 = new THREE.Matrix3();
   return {
     volume,

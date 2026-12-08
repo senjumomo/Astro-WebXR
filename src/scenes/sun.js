@@ -3,7 +3,7 @@
 // occasional flare, and the corona streaming out into space.
 
 import * as THREE from 'three';
-import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona, SPOTS } from '../sun.js?v=17';
+import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona, SPOTS } from '../sun.js?v=18';
 
 const R = 0.3;
 
@@ -27,12 +27,15 @@ export function createSunScene(ctx) {
   const photo = makePhotosphereMaterial({ granules: 95 });
   const sphere = new THREE.Mesh(new THREE.SphereGeometry(R, 256, 128), photo);
   body.add(sphere);
+  ctx.bloom?.add(sphere);
   const chromo = makeChromosphere(R);
   body.add(chromo);
+  ctx.bloom?.add(chromo);
   const prom = makeProminences(R, LOOPS, 1600);
   prom.uniforms.uViewportH = ctx.sharedUniforms.uViewportH;
   prom.points.material.uniforms.uViewportH = ctx.sharedUniforms.uViewportH;
   body.add(prom.points);
+  ctx.bloom?.add(prom.points);
 
   const corona = makeSunCorona(R, 4.6, 1);
   root.add(corona);
@@ -74,6 +77,7 @@ export function createSunScene(ctx) {
     root,
     radius: R * 1.6,
     xrScale: 1,
+    bloom: { strength: 0.32, threshold: 0.62 },
     foveation: 1,
     placement: 'standing',
     timeBased: false,
