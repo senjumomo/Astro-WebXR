@@ -3,23 +3,23 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=15';
-import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=15';
+} from './bodies.js?v=16';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=16';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
   makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
-} from './materials.js?v=15';
-import { Button, Card, TextPanel, makeLabel } from './ui.js?v=15';
-import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=15';
-import { createGalaxyScene } from './scenes/galaxy.js?v=15';
-import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=15';
-import { createAndromedaScene } from './scenes/andromeda.js?v=15';
-import { createSupernovaScene } from './scenes/supernova.js?v=15';
-import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=15';
-import { createSunScene, drawSunThumb } from './scenes/sun.js?v=15';
-import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=15';
-import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=15';
+} from './materials.js?v=16';
+import { Button, Card, TextPanel, makeLabel } from './ui.js?v=16';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=16';
+import { createGalaxyScene } from './scenes/galaxy.js?v=16';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=16';
+import { createAndromedaScene } from './scenes/andromeda.js?v=16';
+import { createSupernovaScene } from './scenes/supernova.js?v=16';
+import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=16';
+import { createSunScene, drawSunThumb } from './scenes/sun.js?v=16';
+import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=16';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=16';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
@@ -53,7 +53,8 @@ const SPACE_BG = new THREE.Color(0x010207);
 // The Quest's own browser renders on the headset; any other browser (Chrome
 // or Edge on a PC, streaming through Virtual Desktop, Air Link or SteamVR)
 // renders on the computer's GPU.
-const IS_STANDALONE = /OculusBrowser|Quest|Pico|Wolvic/i.test(navigator.userAgent);
+const STANDALONE_PARAM = new URLSearchParams(location.search).get('standalone'); // testing override
+const IS_STANDALONE = STANDALONE_PARAM ? STANDALONE_PARAM === '1' : /OculusBrowser|Quest|Pico|Wolvic/i.test(navigator.userAgent);
 let sessionMode = null; // 'immersive-ar' | 'immersive-vr' while in a session
 scene.background = SPACE_BG;
 
@@ -1053,9 +1054,23 @@ async function startXR(mode) {
     sessionMode = mode;
     session.addEventListener('end', onSessionEnd);
     renderer.xr.setFramebufferScaleFactor(IS_STANDALONE ? 1.25 : 1.0);
-    await renderer.xr.setSession(session);
-    const layer = session.renderState.baseLayer;
-    xrLog('session set up', { framebuffer: layer ? `${layer.framebufferWidth}x${layer.framebufferHeight}` : 'layers API' });
+    // Chrome's WebXR Layers path freezes some PC runtimes ("page isn't
+    // responding" on entering VR). On a PC, hide it while three.js sets up,
+    // so it uses a classic XRWebGLLayer. ?xrlayers=1 keeps layers.
+    const hideLayers = !IS_STANDALONE && !/[?&]xrlayers=1/.test(location.search)
+      && typeof XRWebGLBinding !== 'undefined' && 'createProjectionLayer' in XRWebGLBinding.prototype;
+    const layersDesc = hideLayers ? Object.getOwnPropertyDescriptor(XRWebGLBinding.prototype, 'createProjectionLayer') : null;
+    if (layersDesc?.configurable) delete XRWebGLBinding.prototype.createProjectionLayer;
+    try {
+      await renderer.xr.setSession(session);
+    } finally {
+      if (layersDesc?.configurable) Object.defineProperty(XRWebGLBinding.prototype, 'createProjectionLayer', layersDesc);
+    }
+    const layer = renderer.xr.getBaseLayer();
+    xrLog('session set up', {
+      framebuffer: layer && 'framebufferWidth' in layer ? `${layer.framebufferWidth}x${layer.framebufferHeight} (classic layer)`
+        : layer ? `${layer.textureWidth}x${layer.textureHeight} (projection layer)` : 'none',
+    });
     renderer.xr.setFoveation(foveationFor(activeScene));
     controls.enabled = false;
     applyPassthrough();
