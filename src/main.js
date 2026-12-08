@@ -3,38 +3,48 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=12';
-import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=12';
+} from './bodies.js?v=13';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=13';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
   makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
-} from './materials.js?v=12';
-import { Button, Card, TextPanel, makeLabel } from './ui.js?v=12';
-import { LowResRenderer } from './lowres.js?v=12';
-import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=12';
-import { createGalaxyScene } from './scenes/galaxy.js?v=12';
-import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=12';
-import { createAndromedaScene } from './scenes/andromeda.js?v=12';
-import { createSupernovaScene } from './scenes/supernova.js?v=12';
-import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=12';
-import { createSunScene, drawSunThumb } from './scenes/sun.js?v=12';
-import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=12';
-import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=12';
+} from './materials.js?v=13';
+import { Button, Card, TextPanel, makeLabel } from './ui.js?v=13';
+import { LowResRenderer } from './lowres.js?v=13';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=13';
+import { createGalaxyScene } from './scenes/galaxy.js?v=13';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=13';
+import { createAndromedaScene } from './scenes/andromeda.js?v=13';
+import { createSupernovaScene } from './scenes/supernova.js?v=13';
+import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=13';
+import { createSunScene, drawSunThumb } from './scenes/sun.js?v=13';
+import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=13';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=13';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
 // ---------------------------------------------------------------------------
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+// The context is created XR-compatible up front. Otherwise entering a session
+// calls makeXRCompatible(), which on two-GPU laptops can move the page to the
+// other GPU mid-flight (losing the context and stalling the page).
+const glCanvas = document.createElement('canvas');
+const glContext = glCanvas.getContext('webgl2', {
+  antialias: true, alpha: true, powerPreference: 'high-performance', xrCompatible: true,
+});
+const renderer = new THREE.WebGLRenderer({
+  canvas: glCanvas, context: glContext ?? undefined, antialias: true, alpha: true, powerPreference: 'high-performance',
+});
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.NeutralToneMapping;
 renderer.toneMappingExposure = 1.05;
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
-// Render the headset view above native resolution for crisper planets.
-renderer.xr.setFramebufferScaleFactor(1.25);
+// The headset's own browser renders a little above native resolution for
+// crisper planets (set per session in startXR; a PC runtime such as Virtual
+// Desktop or SteamVR already supersamples, so it gets 1x).
 document.getElementById('app').appendChild(renderer.domElement);
 setMaxAnisotropy(renderer.capabilities.getMaxAnisotropy());
 
@@ -642,9 +652,27 @@ function getScene(id) {
   return builtScenes.get(id);
 }
 
-function setScene(id) {
+// Shaders are compiled in the background before a scene is shown, so a slow
+// shader compiler (Windows translates WebGL to Direct3D, and the ray tracers
+// take it a while) never freezes the page. The first scene shows at once.
+let pendingScene = null;
+function setScene(id, { immediate = false } = {}) {
   const next = getScene(id);
-  if (activeScene === next) { pickerOpen(false); return; }
+  if (activeScene === next) { pendingScene = null; pickerOpen(false); return; }
+  pendingScene = id;
+  if (immediate || next.compiled) { showScene(next, id); return; }
+  pickerOpen(false);
+  renderer.compileAsync(next.root, camera, scene)
+    .catch((err) => console.warn('Shader precompile failed', err))
+    .then(() => {
+      next.compiled = true;
+      if (pendingScene === id) showScene(next, id);
+    });
+}
+
+function showScene(next, id) {
+  pendingScene = null;
+  next.compiled = true;
   if (selected) select(selected);
   if (activeScene) {
     system.remove(activeScene.root);
@@ -1007,6 +1035,7 @@ async function startXR(mode) {
     });
     sessionMode = mode;
     session.addEventListener('end', onSessionEnd);
+    renderer.xr.setFramebufferScaleFactor(IS_STANDALONE ? 1.25 : 1.0);
     // On a PC the volume starts sharp; on the headset at half resolution.
     if (lowRes.auto) lowRes.reset(IS_STANDALONE ? 2 : 0);
     await renderer.xr.setSession(session);
@@ -1036,6 +1065,18 @@ function onSessionEnd() {
 }
 
 const enterVRButton = document.getElementById('enter-vr');
+
+// Problems surface on the landing page rather than as a silent hang.
+function reportProblem(msg) {
+  statusText.textContent = msg;
+  overlay.classList.remove('hidden');
+}
+window.addEventListener('error', (e) => reportProblem(`Error: ${e.message}`));
+window.addEventListener('unhandledrejection', (e) => reportProblem(`Error: ${e.reason?.message ?? e.reason}`));
+renderer.domElement.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  reportProblem('The graphics context was lost (the GPU reset or switched). Reload the page; on a laptop, set the browser to use the high-performance GPU in Windows Graphics settings.');
+});
 if (navigator.xr) {
   Promise.all([
     navigator.xr.isSessionSupported('immersive-ar').catch(() => false),
@@ -1290,7 +1331,7 @@ for (const entry of SCENE_LIST) {
   chips.appendChild(b);
 }
 const startScene = new URLSearchParams(window.location.search).get('scene');
-setScene(SCENE_LIST.some((e) => e.id === startScene) ? startScene : 'solar');
+setScene(SCENE_LIST.some((e) => e.id === startScene) ? startScene : 'solar', { immediate: true });
 
 // Test hook: ?debug exposes internals for automated screenshots.
 if (new URLSearchParams(window.location.search).has('debug')) {

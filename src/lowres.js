@@ -48,7 +48,7 @@ export class LowResRenderer {
 
   // Wrap a volume mesh. Returns the stand-in that the main pass draws.
   add(volume) {
-    volume.layers.set(LAYER);
+    volume.layers.set(0);
     const entry = { volume, targets: [], vp: [] };
     const mat = new THREE.ShaderMaterial({
       uniforms: { uTex: { value: null }, uVP: { value: new THREE.Vector4(0, 0, 1, 1) } },
@@ -68,6 +68,7 @@ export class LowResRenderer {
       blendDstAlpha: volume.material.blendDstAlpha,
     });
     const stand = new THREE.Mesh(volume.geometry, mat);
+    stand.visible = false;
     stand.frustumCulled = false;
     stand.renderOrder = volume.renderOrder;
     stand.onBeforeRender = (renderer, scene, camera) => {
@@ -118,6 +119,14 @@ export class LowResRenderer {
   render(camera) {
     const active = this.volumes.filter((e) => this.attached(e.volume));
     if (!active.length) return;
+    // At full scale the volume draws itself in the main pass: no extra pass,
+    // and no second shader variant to compile.
+    const direct = this.scale === 1;
+    for (const e of active) {
+      e.volume.layers.set(direct ? 0 : LAYER);
+      e.stand.visible = !direct;
+    }
+    if (direct) return;
     const r = this.renderer;
     let eyes, full = null;
     if (r.xr.isPresenting) {
