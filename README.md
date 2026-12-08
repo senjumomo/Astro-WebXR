@@ -78,10 +78,8 @@ no passthrough, so space surrounds you.
 
 ## Performance
 
-- The black hole's ray tracer (also used by the quasar) runs at reduced resolution and
-  is upscaled. The scale adapts to the frame rate: on the Quest it starts at half
-  resolution and drops further, or climbs back to full, as frames allow; on a PC it
-  starts at full. Add `?res=1`, `0.75`, `0.5` or `0.35` to pin a scale.
+- Everything renders at full resolution: image quality comes first. The black hole and
+  quasar are the heaviest scenes on the Quest; on a PC (PC VR) they run comfortably.
 - Fixed foveated rendering is on in the headset (strongest in the heaviest scenes) and
   off on a PC.
 
@@ -99,7 +97,6 @@ src/atmosphere.js scattering atmosphere and aurora shaders
 src/scenes/       one module per scene
 assets/textures/  photographic planet maps
 src/ui.js         canvas-texture buttons, panels and labels
-src/lowres.js     reduced-resolution volume rendering with automatic scale
 vendor/three/     Three.js r187 (MIT)
 ```
 

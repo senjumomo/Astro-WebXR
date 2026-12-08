@@ -152,8 +152,10 @@ export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = t
         float omega = 2.2 * pow(r, -1.5);
         float T = 30.0;
         float t1 = mod(uT, T), t2 = mod(uT + T * 0.5, T);
-        float w = abs(t1 / T * 2.0 - 1.0);
-        return mix(streaks(r, phi - omega * t1), streaks(r + 7.0, phi - omega * t2), 1.0 - w);
+        // Each phase restarts from zero shear when its timer wraps, so it must be
+        // fully faded out at that moment: weight 0 at t = 0 and T, 1 at T/2.
+        float w = abs(t1 / T * 2.0 - 1.0);   // = weight of the second phase
+        return mix(streaks(r, phi - omega * t1), streaks(r + 7.0, phi - omega * t2), w);
       }
 
       vec4 diskColour(vec3 q, vec3 dir) {
@@ -262,8 +264,6 @@ export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = t
   const volume = new THREE.Mesh(new THREE.SphereGeometry(R_BOUND, 48, 32), mat);
   volume.scale.setScalar(scale);
   volume.frustumCulled = false;
-  // Traced at reduced resolution when the app provides it (see lowres.js).
-  ctx.lowRes?.add(volume);
   const m3 = new THREE.Matrix3();
   return {
     volume,

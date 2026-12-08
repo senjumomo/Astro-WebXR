@@ -3,24 +3,23 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=13';
-import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=13';
+} from './bodies.js?v=14';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=14';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
   makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
-} from './materials.js?v=13';
-import { Button, Card, TextPanel, makeLabel } from './ui.js?v=13';
-import { LowResRenderer } from './lowres.js?v=13';
-import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=13';
-import { createGalaxyScene } from './scenes/galaxy.js?v=13';
-import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=13';
-import { createAndromedaScene } from './scenes/andromeda.js?v=13';
-import { createSupernovaScene } from './scenes/supernova.js?v=13';
-import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=13';
-import { createSunScene, drawSunThumb } from './scenes/sun.js?v=13';
-import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=13';
-import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=13';
+} from './materials.js?v=14';
+import { Button, Card, TextPanel, makeLabel } from './ui.js?v=14';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=14';
+import { createGalaxyScene } from './scenes/galaxy.js?v=14';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=14';
+import { createAndromedaScene } from './scenes/andromeda.js?v=14';
+import { createSupernovaScene } from './scenes/supernova.js?v=14';
+import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=14';
+import { createSunScene, drawSunThumb } from './scenes/sun.js?v=14';
+import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=14';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=14';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
@@ -50,13 +49,6 @@ setMaxAnisotropy(renderer.capabilities.getMaxAnisotropy());
 
 const scene = new THREE.Scene();
 const SPACE_BG = new THREE.Color(0x010207);
-
-// The black hole's ray tracer runs at reduced resolution, chosen from the frame
-// rate. ?res=0.5 (1, 0.75, 0.5 or 0.35) pins a fixed scale instead.
-const lowRes = new LowResRenderer(renderer, scene);
-const RES_PARAM = new URLSearchParams(location.search).get('res');
-const RES_LEVEL = { '1': 0, '0.75': 1, '0.5': 2, '0.35': 3 }[RES_PARAM];
-if (RES_LEVEL !== undefined) { lowRes.auto = false; lowRes.reset(RES_LEVEL, RES_LEVEL); }
 
 // The Quest's own browser renders on the headset; any other browser (Chrome
 // or Edge on a PC, streaming through Virtual Desktop, Air Link or SteamVR)
@@ -612,7 +604,7 @@ function drawSolarThumb(c, w, h) {
 const sceneCtx = {
   version: ASSET_VERSION, loadTexture, makeLabel, makePoints, makePointsMaterial, PointBuffer, fbm, glowBlend,
   makeHotspot, glowTexture, makeEarthMaterial, makeAtmosphere, surfaceMaterial, planetTexture, heliocentric,
-  sharedUniforms, lowRes, onSceneBuilt: () => {},
+  sharedUniforms, onSceneBuilt: () => {},
 };
 const SCENE_LIST = [
   { id: 'solar', make: () => solarScene },
@@ -1036,8 +1028,6 @@ async function startXR(mode) {
     sessionMode = mode;
     session.addEventListener('end', onSessionEnd);
     renderer.xr.setFramebufferScaleFactor(IS_STANDALONE ? 1.25 : 1.0);
-    // On a PC the volume starts sharp; on the headset at half resolution.
-    if (lowRes.auto) lowRes.reset(IS_STANDALONE ? 2 : 0);
     await renderer.xr.setSession(session);
     renderer.xr.setFoveation(foveationFor(activeScene));
     controls.enabled = false;
@@ -1054,7 +1044,6 @@ async function startXR(mode) {
 
 function onSessionEnd() {
   sessionMode = null;
-  if (lowRes.auto) lowRes.reset(0);
   applyPassthrough();
   scene.background = SPACE_BG;
   sky.visible = true;
@@ -1273,8 +1262,7 @@ function updatePointers() {
 
 renderer.setAnimationLoop(() => {
   timer.update();
-  const rawDt = timer.getDelta();
-  const dt = Math.min(rawDt, 0.1);
+  const dt = Math.min(timer.getDelta(), 0.1);
   elapsed += dt;
   sunMaterial.uniforms.uTime.value = elapsed;
   corona.material.uniforms.uTime.value = elapsed;
@@ -1313,9 +1301,6 @@ renderer.setAnimationLoop(() => {
   for (const b of buttonList) b.update(dt);
   updateStatus();
 
-  lowRes.track(rawDt);
-  if (!renderer.xr.isPresenting) camera.updateMatrixWorld();
-  lowRes.render(camera);
   renderer.render(scene, camera);
 });
 
@@ -1336,7 +1321,7 @@ setScene(SCENE_LIST.some((e) => e.id === startScene) ? startScene : 'solar', { i
 // Test hook: ?debug exposes internals for automated screenshots.
 if (new URLSearchParams(window.location.search).has('debug')) {
   window.__astro = {
-    THREE, renderer, sky, lowRes, scene, camera, controls, bodies, system, setPaused, select, setScene, pickerOpen, cards, picker,
+    THREE, renderer, sky, scene, camera, controls, bodies, system, setPaused, select, setScene, pickerOpen, cards, picker,
     get active() { return activeScene; }, setJD: (v) => { jd = v; },
   };
 }
