@@ -8,7 +8,7 @@
 // quasar's engine.
 
 import * as THREE from 'three';
-import { makeBlackHole, QUASAR_DISK } from './blackhole.js?v=16';
+import { makeBlackHole, QUASAR_DISK } from './blackhole.js?v=17';
 
 const S = 0.011;           // metres per Schwarzschild radius
 const JET = 0.72;          // jet length (m)
@@ -84,6 +84,7 @@ export function createQuasarScene(ctx) {
       float clumps(vec3 p) {
         vec3 r = spinP(p);
         float n = vnoise(r * 22.0) * 0.6 + vnoise(r * 47.0 + 3.1) * 0.28 + vnoise(r * 105.0 + 7.7) * 0.12;
+        ${ctx.quality === 'high' ? 'n = n * 0.92 + vnoise(r * 230.0 + 1.3) * 0.08;' : ''}
         return smoothstep(0.38, 0.78, n);
       }
       float clumpsCoarse(vec3 p) {
@@ -116,7 +117,7 @@ export function createQuasarScene(ctx) {
         if (uBack > 0.5) { if (!hits) discard; t0 = th; }
         else if (hits) t1 = th;
         if (t1 <= t0) discard;
-        const int N = 36;
+        const int N = ${ctx.quality === 'high' ? 72 : 36};
         float dt = (t1 - t0) / float(N);
         float t = t0 + dt * hash13(vec3(gl_FragCoord.xy, uT * 60.0));
         vec3 col = vec3(0.0); float T = 1.0;
@@ -130,7 +131,7 @@ export function createQuasarScene(ctx) {
               // Light from the engine: dimmed by the smooth ring between, by
               // the clouds just inward of this point, and by distance.
               vec3 inward = vec3(-p.x, 0.0, -p.z) / max(rho, 1e-3);
-              float shadow = clumpsCoarse(p + inward * 0.012) * env;
+              float shadow = ${ctx.quality === 'high' ? 'clumps' : 'clumpsCoarse'}(p + inward * 0.012) * env;
               float tl = tauToCore(rho, p.y) + shadow * 3.5;
               float rIn = rho / (TR - TA);
               float L = exp(-tl) / (rIn * rIn);

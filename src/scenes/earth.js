@@ -3,7 +3,7 @@
 // the simulation clock (sidereal time and Earth's real orbital position).
 
 import * as THREE from 'three';
-import { makeScatteringAtmosphere, makeAurora } from '../atmosphere.js?v=16';
+import { makeScatteringAtmosphere, makeAurora } from '../atmosphere.js?v=17';
 
 const EARTH_R = 0.16;
 const MOON_DIST = 0.6;
@@ -32,7 +32,7 @@ export function createEarthScene(ctx) {
   const clouds = new THREE.Mesh(new THREE.SphereGeometry(EARTH_R * 1.008, 192, 96), cloudMat);
   tilt.add(clouds);
   // Real light scattering through the air: blue limb, red twilight, sun glare.
-  root.add(makeScatteringAtmosphere(EARTH_R, EARTH_R * 1.035, ctx.sharedUniforms.uSun, { intensity: 11, segments: 160 }));
+  root.add(makeScatteringAtmosphere(EARTH_R, EARTH_R * 1.035, ctx.sharedUniforms.uSun, { intensity: 11, segments: 160, ...(ctx.quality === 'high' ? { steps: 32, lightSteps: 8 } : {}) }));
   // Auroras around both poles, on the night side.
   const aurora = makeAurora(EARTH_R, ctx.sharedUniforms.uSun);
   tilt.add(aurora);

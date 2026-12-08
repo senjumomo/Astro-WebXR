@@ -3,23 +3,23 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=16';
-import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=16';
+} from './bodies.js?v=17';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=17';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
   makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
-} from './materials.js?v=16';
-import { Button, Card, TextPanel, makeLabel } from './ui.js?v=16';
-import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=16';
-import { createGalaxyScene } from './scenes/galaxy.js?v=16';
-import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=16';
-import { createAndromedaScene } from './scenes/andromeda.js?v=16';
-import { createSupernovaScene } from './scenes/supernova.js?v=16';
-import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=16';
-import { createSunScene, drawSunThumb } from './scenes/sun.js?v=16';
-import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=16';
-import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=16';
+} from './materials.js?v=17';
+import { Button, Card, TextPanel, makeLabel } from './ui.js?v=17';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=17';
+import { createGalaxyScene } from './scenes/galaxy.js?v=17';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=17';
+import { createAndromedaScene } from './scenes/andromeda.js?v=17';
+import { createSupernovaScene } from './scenes/supernova.js?v=17';
+import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=17';
+import { createSunScene, drawSunThumb } from './scenes/sun.js?v=17';
+import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=17';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=17';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
@@ -56,6 +56,14 @@ const SPACE_BG = new THREE.Color(0x010207);
 const STANDALONE_PARAM = new URLSearchParams(location.search).get('standalone'); // testing override
 const IS_STANDALONE = STANDALONE_PARAM ? STANDALONE_PARAM === '1' : /OculusBrowser|Quest|Pico|Wolvic/i.test(navigator.userAgent);
 let sessionMode = null; // 'immersive-ar' | 'immersive-vr' while in a session
+
+// Graphics quality: 'high' where a PC GPU renders (PC VR, desktop preview),
+// 'standard' on the headset's own chip. ?quality=high|standard overrides.
+const QUALITY = (() => {
+  const q = new URLSearchParams(location.search).get('quality');
+  return q === 'high' || q === 'standard' ? q : (IS_STANDALONE ? 'standard' : 'high');
+})();
+const HIGH = QUALITY === 'high';
 scene.background = SPACE_BG;
 
 const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.005, 400);
@@ -605,7 +613,7 @@ function drawSolarThumb(c, w, h) {
 const sceneCtx = {
   version: ASSET_VERSION, loadTexture, makeLabel, makePoints, makePointsMaterial, PointBuffer, fbm, glowBlend,
   makeHotspot, glowTexture, makeEarthMaterial, makeAtmosphere, surfaceMaterial, planetTexture, heliocentric,
-  sharedUniforms, onSceneBuilt: () => {},
+  sharedUniforms, quality: QUALITY, onSceneBuilt: () => {},
 };
 const SCENE_LIST = [
   { id: 'solar', make: () => solarScene },
@@ -1358,7 +1366,7 @@ renderer.setAnimationLoop(() => {
 // Show the GPU in use, and how the last session went if it did not end cleanly.
 {
   const diag = document.getElementById('diag');
-  let text = `GPU: ${gpuName()}`;
+  let text = `GPU: ${gpuName()} · graphics: ${QUALITY}`;
   try {
     const d = JSON.parse(localStorage.getItem(XRLOG_KEY) || 'null');
     if (d && !d.ended) {

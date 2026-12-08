@@ -92,7 +92,9 @@ export function createGalaxyScene(ctx) {
       return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * Math.random());
     };
     let placed = 0, tries = 0;
-    while (placed < 26000 && tries < 400000) {
+    // High quality: 3x the stars, each smaller and fainter (same overall glow).
+    const HQ = ctx.quality === 'high', COUNT = HQ ? 78000 : 26000, SZ = HQ ? 0.8 : 1, AL = HQ ? 0.6 : 1;
+    while (placed < COUNT && tries < COUNT * 16) {
       tries++;
       const u = Math.random(), v = Math.random();
       const k = ((v * n | 0) * n + (u * n | 0)) * 4;
@@ -107,7 +109,7 @@ export function createGalaxyScene(ctx) {
       stars.add(x + (Math.random() - 0.5) * W / n, gauss() * thick, z + (Math.random() - 0.5) * W / n,
         Math.min(1, (r * 0.5 + tint[0] * 0.5) * bright), Math.min(1, (gg * 0.5 + tint[1] * 0.5) * bright),
         Math.min(1, (b * 0.5 + tint[2] * 0.5) * bright),
-        0.0016 + Math.pow(Math.random(), 6) * 0.006, 0.55 + Math.random() * 0.4);
+        (0.0016 + Math.pow(Math.random(), 6) * 0.006) * SZ, (0.55 + Math.random() * 0.4) * AL);
       placed++;
     }
     // A sparse halo of stars well above and below the disk.

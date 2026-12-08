@@ -78,8 +78,14 @@ no passthrough, so space surrounds you.
 
 ## Performance
 
-- Everything renders at full resolution: image quality comes first. The black hole and
-  quasar are the heaviest scenes on the Quest; on a PC (PC VR) they run comfortably.
+- Everything renders at full resolution: image quality comes first.
+- Two graphics levels, picked automatically: **standard** on the Quest browser and
+  **high** where a PC renders (PC VR and the desktop preview). High traces the black
+  hole and quasar with 4 rays per pixel (a crisp photon ring, no shimmer), finer light
+  bending steps and extra filament detail; doubles the quasar torus's ray steps and
+  Earth's scattering samples; and triples the stars in the Milky Way and Andromeda.
+  `?quality=high` or `?quality=standard` overrides. The landing page shows the level
+  and GPU in use.
 - Fixed foveated rendering is on in the headset (strongest in the heaviest scenes) and
   off on a PC.
 

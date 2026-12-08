@@ -98,6 +98,9 @@ export const GARGANTUA = { hot: [1.0, 0.96, 0.9], warm: [1.0, 0.72, 0.4], cool: 
 export const QUASAR_DISK = { hot: [0.92, 0.96, 1.0], warm: [0.72, 0.82, 1.0], cool: [0.95, 0.6, 0.45], bright: 1.6 };
 
 export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = true } = {}) {
+  // High quality (a PC GPU): 4 rays per pixel, finer integration steps and an
+  // extra octave of filaments. Standard (the headset) is unchanged.
+  const HIGH = ctx.quality === 'high';
   const uniforms = {
     uHot: { value: new THREE.Color(...palette.hot) },
     uWarm: { value: new THREE.Color(...palette.warm) },
@@ -143,6 +146,7 @@ export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = t
       float streaks(float r, float phi) {
         vec3 q = vec3(cos(phi) * 1.6, sin(phi) * 1.6, r * 2.2);
         float n = vnoise(q * vec3(1.0, 1.0, 3.0)) * 0.5 + vnoise(q * vec3(2.1, 2.1, 9.0)) * 0.3 + vnoise(q * vec3(4.3, 4.3, 23.0)) * 0.2;
+        ${HIGH ? 'n = n * 0.88 + vnoise(q * vec3(8.7, 8.7, 61.0)) * 0.12 + vnoise(q * vec3(17.0, 17.0, 140.0)) * 0.06 - 0.03;' : ''}
         // Larger clumps of brighter and darker gas.
         float clump = vnoise(q * vec3(0.9, 0.9, 0.7) + 11.0);
         return n * (0.55 + 0.9 * clump);
@@ -188,14 +192,13 @@ export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = t
         return texture2D(uSkyMap, uv).rgb * vec3(0.565, 0.596, 0.659);
       }
 
-      void main() {
-        vec3 ro = vCam;
-        vec3 rd = normalize(vLocal - vCam);
+      // Trace one ray; returns premultiplied colour and coverage (a < 0: missed the volume).
+      vec4 trace(vec3 ro, vec3 rd) {
         // Enter the traced sphere (or start at the eye if you are inside it).
         float b = dot(ro, rd);
         float c = dot(ro, ro) - RB * RB;
         float disc = b * b - c;
-        if (disc < 0.0) discard;
+        if (disc < 0.0) return vec4(0.0, 0.0, 0.0, -1.0);
         float tEnter = max(-b - sqrt(disc), 0.0);
         vec3 p = ro + rd * tEnter;
         vec3 v = rd;
@@ -209,10 +212,10 @@ export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = t
 
         // Rays that pass far outside the disk barely bend: skip the march.
         if (impact < ROUT + 1.5) {
-          for (int i = 0; i < 220; i++) {
+          for (int i = 0; i < ${HIGH ? 420 : 220}; i++) {
             float r = length(p);
             if (r < 1.0) { captured = true; break; }
-            float dt = clamp(0.07 * r * r / (r + 1.5), 0.02, 0.9);
+            float dt = clamp(${HIGH ? '0.04' : '0.07'} * r * r / (r + 1.5), ${HIGH ? '0.012' : '0.02'}, 0.9);
             float r2 = r * r;
             vec3 a0 = -1.5 * h2 * p / (r2 * r2 * r);
             vec3 pn = p + v * dt + 0.5 * a0 * dt * dt;
@@ -249,7 +252,26 @@ export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = t
           col += (1.0 - alpha) * skyColour(normalize(v)) * fade;
           alpha += (1.0 - alpha) * fade;
         }
-        gl_FragColor = vec4(col, alpha);
+        return vec4(col, alpha);
+      }
+
+      void main() {
+        vec3 ro = vCam;
+        ${HIGH ? `
+        // 4 rays per pixel on a rotated grid: a crisp photon ring and no
+        // shimmer in the fine streaks.
+        vec3 dx = dFdx(vLocal), dy = dFdy(vLocal);
+        vec4 acc = vec4(0.0); float hits = 0.0;
+        for (int s = 0; s < 4; s++) {
+          vec2 o = s == 0 ? vec2(0.125, 0.375) : s == 1 ? vec2(-0.375, 0.125) : s == 2 ? vec2(0.375, -0.125) : vec2(-0.125, -0.375);
+          vec4 t = trace(ro, normalize(vLocal + dx * o.x + dy * o.y - ro));
+          if (t.a >= 0.0) { acc += t; hits += 1.0; }
+        }
+        if (hits == 0.0) discard;
+        gl_FragColor = acc * 0.25;` : `
+        vec4 t = trace(ro, normalize(vLocal - ro));
+        if (t.a < 0.0) discard;
+        gl_FragColor = t;`}
       }`,
     side: THREE.BackSide,
     transparent: true,

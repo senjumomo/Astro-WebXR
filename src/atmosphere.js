@@ -9,7 +9,7 @@
 
 import * as THREE from 'three';
 
-export function makeScatteringAtmosphere(planetR, atmoR, sunUniform, { intensity = 22, mie = 1, segments = 128 } = {}) {
+export function makeScatteringAtmosphere(planetR, atmoR, sunUniform, { intensity = 22, mie = 1, segments = 128, steps = 16, lightSteps = 5 } = {}) {
   const T = atmoR / planetR - 1;           // thickness in planet radii
   const HR = T * 0.11, HM = T * 0.018;     // scale heights (Earth-like ratios)
   const tauR = [0.0464, 0.108, 0.265];     // Earth's zenith optical depths
@@ -33,8 +33,8 @@ export function makeScatteringAtmosphere(planetR, atmoR, sunUniform, { intensity
       const float HM = ${HM.toFixed(6)};
       const vec3 BR = vec3(${tauR.map((t) => (t / HR * 1.3).toFixed(3)).join(', ')});
       const float BM = ${(tauM / HM).toFixed(3)};
-      const int STEPS = 16;
-      const int LSTEPS = 5;
+      const int STEPS = ${steps};
+      const int LSTEPS = ${lightSteps};
 
       vec2 sphere(vec3 o, vec3 d, float r) {
         float b = dot(o, d), c = dot(o, o) - r * r, h = b * b - c;

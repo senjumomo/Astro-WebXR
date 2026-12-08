@@ -93,7 +93,8 @@ export function createAndromedaScene(ctx) {
       return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * Math.random());
     };
     let placed = 0, tries = 0;
-    while (placed < 22000 && tries < 400000) {
+    const HQ = ctx.quality === 'high', COUNT = HQ ? 66000 : 22000, SZ = HQ ? 0.8 : 1, AL = HQ ? 0.6 : 1;
+    while (placed < COUNT && tries < COUNT * 18) {
       tries++;
       const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * R * 0.95;
       const x = Math.cos(a) * rr, z = Math.sin(a) * rr;
@@ -108,7 +109,7 @@ export function createAndromedaScene(ctx) {
       if (Math.random() > L * 1.2) continue;
       const bright = 0.7 + Math.random() * 0.5;
       stars.add(x, y, z, Math.min(1, (r * 0.6 + 0.35) * bright), Math.min(1, (gg * 0.6 + 0.35) * bright), Math.min(1, (b * 0.6 + 0.4) * bright),
-        0.0014 + Math.pow(Math.random(), 6) * 0.004, 0.35 + Math.random() * 0.35);
+        (0.0014 + Math.pow(Math.random(), 6) * 0.004) * SZ, (0.35 + Math.random() * 0.35) * AL);
       placed++;
     }
     const pts = ctx.makePoints(stars, ctx.makePointsMaterial({ falloff: 6, twinkle: 0.12 }));
