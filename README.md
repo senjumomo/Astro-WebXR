@@ -13,7 +13,7 @@ A god's-eye view of the cosmos, floating in your room. Built for
   - **Black Hole:** a Gargantua-style black hole, ray traced in real time through curved space-time. The far side of the disk bends over the top and bottom of the shadow, and a thin photon ring circles it. With passthrough off, the Milky Way behind it is lensed too.
   - **Andromeda:** a real photo of our neighbour galaxy mapped onto a tilted 3D disk, so from where you stand you get the view from Earth, and walking around shows the disk and bulge in 3D. Its companions M32 and M110 float alongside.
   - **Supernova:** watch a star explode, then its debris grows into Webb's Cassiopeia A, built as a thick 3D shell. **Replay** (on the panel) runs it again.
-  - **Quasar:** an artist's model of a feeding supermassive black hole, with a ray-traced white-hot disk, a dusty torus, jets at nearly light speed and giant radio lobes.
+  - **Quasar:** an artist's model of a feeding supermassive black hole, with a ray-traced white-hot disk, a ray-marched torus of dust clouds whose inner wall glows in the disk's light (edge-on it hides the core), jets at nearly light speed and giant radio lobes.
   Glowing hotspots in each scene open info cards.
 - **Passthrough MR:** the Sun and planets hover at table height in front of you, so you look down on the whole system.
 - **Pluto too:** with its tilted, eccentric orbit that dips inside Neptune's, its blue haze, and Charon locked face to face with it.

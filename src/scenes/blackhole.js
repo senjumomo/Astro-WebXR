@@ -97,7 +97,7 @@ export function createBlackHoleScene(ctx) {
 export const GARGANTUA = { hot: [1.0, 0.96, 0.9], warm: [1.0, 0.72, 0.4], cool: [0.8, 0.36, 0.12], bright: 1.9 };
 export const QUASAR_DISK = { hot: [0.92, 0.96, 1.0], warm: [0.72, 0.82, 1.0], cool: [0.95, 0.6, 0.45], bright: 1.6 };
 
-export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA } = {}) {
+export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = true } = {}) {
   const uniforms = {
     uHot: { value: new THREE.Color(...palette.hot) },
     uWarm: { value: new THREE.Color(...palette.warm) },
@@ -270,7 +270,7 @@ export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA } = {}) {
       uniforms.uT.value = env.anim;
       const sky = env.sky;
       const ready = !!sky?.material.map;
-      uniforms.uSky.value = ready && !env.passthrough ? 1 : 0;
+      uniforms.uSky.value = lensSky && ready && !env.passthrough ? 1 : 0;
       if (ready) {
         uniforms.uSkyMap.value = sky.material.map;
         // Directions in the traced volume -> directions in the sky sphere's frame.

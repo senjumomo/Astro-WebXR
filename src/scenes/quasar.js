@@ -2,16 +2,25 @@
 // bright it outshines all the galaxy's stars.
 //
 // The hole and its white-hot disk use the same real-time ray tracer as the
-// black-hole scene. Around it sits a doughnut of dust, two jets of plasma
+// black-hole scene. Around it sits a ray-marched ring of dust clouds, two jets of plasma
 // shoot out along the spin axis at nearly light speed, and they balloon into
 // giant radio lobes. This is an artist's model: no telescope can resolve a
 // quasar's engine.
 
 import * as THREE from 'three';
-import { makeBlackHole, QUASAR_DISK } from './blackhole.js?v=9';
+import { makeBlackHole, QUASAR_DISK } from './blackhole.js?v=10';
 
 const S = 0.011;           // metres per Schwarzschild radius
 const JET = 0.72;          // jet length (m)
+
+const NOISE = /* glsl */`
+  float hash13(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+  float vnoise(vec3 p) {
+    vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(hash13(i), hash13(i + vec3(1,0,0)), f.x), mix(hash13(i + vec3(0,1,0)), hash13(i + vec3(1,1,0)), f.x), f.y),
+               mix(mix(hash13(i + vec3(0,0,1)), hash13(i + vec3(1,0,1)), f.x), mix(hash13(i + vec3(0,1,1)), hash13(i + vec3(1,1,1)), f.x), f.y), f.z);
+  }
+  float fbm(vec3 p) { return vnoise(p) * 0.55 + vnoise(p * 2.1) * 0.3 + vnoise(p * 4.3) * 0.15; }`;
 
 export function createQuasarScene(ctx) {
   const root = new THREE.Group();
@@ -20,7 +29,7 @@ export function createQuasarScene(ctx) {
   engine.rotation.set(0.95, 0, -0.9);
   root.add(engine);
 
-  const hole = makeBlackHole(ctx, { scale: S, palette: QUASAR_DISK });
+  const hole = makeBlackHole(ctx, { scale: S, palette: QUASAR_DISK, lensSky: false });
   engine.add(hole.volume);
 
   // Blinding core glow.
@@ -36,54 +45,133 @@ export function createQuasarScene(ctx) {
   root.add(coreGlow);
   root.add(glow(0x9fb4ff, 0.9, 0.22));
 
-  // --- Dusty torus, lit from the inside by the disk ----------------------
-  const NOISE = /* glsl */`
-    float hash13(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
-    float vnoise(vec3 p) {
-      vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-      return mix(mix(mix(hash13(i), hash13(i + vec3(1,0,0)), f.x), mix(hash13(i + vec3(0,1,0)), hash13(i + vec3(1,1,0)), f.x), f.y),
-                 mix(mix(hash13(i + vec3(0,0,1)), hash13(i + vec3(1,0,1)), f.x), mix(hash13(i + vec3(0,1,1)), hash13(i + vec3(1,1,1)), f.x), f.y), f.z);
-    }
-    float fbm(vec3 p) { return vnoise(p) * 0.55 + vnoise(p * 2.1) * 0.3 + vnoise(p * 4.3) * 0.15; }`;
+  // --- Dusty torus: a ray-marched cloud, lit from the inside -------------
+  // The "torus" of a real active nucleus is a clumpy, flared ring of dust
+  // clouds. Here it is a true volume: each pixel marches through the dust,
+  // which is lit by the engine at the centre and shadowed by the clouds
+  // between. Seen edge-on it swallows the core (a "type 2" quasar); from
+  // above you look straight down its throat.
+  const TR = 0.255, TA = 0.085, TB = 0.05;   // ring radius, radial and vertical half-size
+  const BOX = new THREE.Vector3(TR + TA * 1.9, TB * 3.2, TR + TA * 1.9);
+  const HOLE_R = 16.0 * S;                    // the black hole's traced sphere
   const torusMat = new THREE.ShaderMaterial({
-    uniforms: { uT: { value: 0 } },
+    uniforms: { uT: { value: 0 }, uBox: { value: BOX }, uBack: { value: 0 } },
     vertexShader: /* glsl */`
-      varying vec3 vP; varying vec3 vN; varying vec3 vW; varying vec3 vNW;
-      uniform float uT;
-      ${NOISE}
+      varying vec3 vL; varying vec3 vCam;
       void main() {
-        // Lumpy, cloudy surface.
-        float n = fbm(position * 18.0 + vec3(0.0, uT * 0.05, 0.0));
-        vec3 p = position + normal * (n - 0.5) * 0.035;
-        vP = p; vN = normalize(normal); vNW = normalize(mat3(modelMatrix) * normal);
-        vec4 w = modelMatrix * vec4(p, 1.0); vW = w.xyz;
-        gl_Position = projectionMatrix * viewMatrix * w;
+        vL = position;
+        vCam = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz;
+        gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0);
       }`,
     fragmentShader: /* glsl */`
-      varying vec3 vP; varying vec3 vN; varying vec3 vW; varying vec3 vNW;
+      uniform float uT; uniform vec3 uBox; uniform float uBack;
+      varying vec3 vL; varying vec3 vCam;
+      const float TR = ${TR.toFixed(4)}, TA = ${TA.toFixed(4)}, TB = ${TB.toFixed(4)};
+      const float HOLE = ${HOLE_R.toFixed(4)};
       ${NOISE}
+      // Smooth envelope of the ring: flared, thicker on the outside.
+      float envelope(vec3 p, out float rho) {
+        rho = length(p.xz);
+        float b = TB * (0.75 + 1.6 * clamp((rho - TR + TA) / (2.0 * TA), 0.0, 1.0));
+        vec2 q = vec2((rho - TR) / TA, p.y / b);
+        return exp(-dot(q, q) * 1.6);
+      }
+      vec3 spinP(vec3 p) {
+        // The ring turns slowly; clouds are carried round with it.
+        float a = uT * 0.05, c = cos(a), s = sin(a);
+        return vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
+      }
+      float clumps(vec3 p) {
+        vec3 r = spinP(p);
+        float n = vnoise(r * 22.0) * 0.6 + vnoise(r * 47.0 + 3.1) * 0.28 + vnoise(r * 105.0 + 7.7) * 0.12;
+        return smoothstep(0.38, 0.78, n);
+      }
+      float clumpsCoarse(vec3 p) {
+        return smoothstep(0.3, 0.75, vnoise(spinP(p) * 22.0));
+      }
+      // Optical depth from the centre out to radius rho at height y, through
+      // the smooth envelope (closed form, via a tanh approximation to erf).
+      float tauToCore(float rho, float y) {
+        float b = TB * 1.7;
+        float vy = exp(-(y * y) / (b * b) * 1.6);
+        float x = (rho - TR) / TA * 1.265;
+        return vy * (tanh(x * 1.13) + 1.0) * 0.5 * 14.0;
+      }
+      vec2 box(vec3 ro, vec3 rd) {
+        vec3 inv = 1.0 / rd;
+        vec3 t0 = (-uBox - ro) * inv, t1 = (uBox - ro) * inv;
+        vec3 tn = min(t0, t1), tf = max(t0, t1);
+        return vec2(max(max(tn.x, tn.y), tn.z), min(min(tf.x, tf.y), tf.z));
+      }
       void main() {
-        // Lit by the central engine: the inner wall glows orange, the outside is dark.
-        vec3 toCore = normalize(-vP);
-        float lit = pow(max(dot(vN, toCore), 0.0), 1.5);
-        float n = fbm(vP * 40.0);
-        vec3 dust = mix(vec3(0.05, 0.025, 0.015), vec3(0.16, 0.08, 0.04), n);
-        vec3 col = dust + vec3(1.0, 0.55, 0.22) * lit * (0.6 + 0.8 * n) * 0.9;
-        // Soft rim so the doughnut reads as cloud, not plastic.
-        vec3 V = normalize(cameraPosition - vW);
-        float rim = 1.0 - abs(dot(normalize(vNW), V));
-        float a = clamp(1.0 - pow(rim, 2.0) * 0.9, 0.0, 1.0) * (0.45 + 0.35 * n);
-        gl_FragColor = vec4(col * a, a);
+        vec3 ro = vCam, rd = normalize(vL - vCam);
+        vec2 tb = box(ro, rd);
+        float t0 = max(tb.x, 0.0), t1 = tb.y;
+        // Two passes split each ray where it meets the black hole's traced
+        // sphere: dust behind it is drawn before the hole (so the disk and the
+        // shadow cover it), dust in front is drawn after.
+        float bq = dot(ro, rd), cq = dot(ro, ro) - HOLE * HOLE, h = bq * bq - cq;
+        float th = h > 0.0 ? -bq - sqrt(h) : -1.0;
+        bool hits = th > t0 && th < t1;
+        if (uBack > 0.5) { if (!hits) discard; t0 = th; }
+        else if (hits) t1 = th;
+        if (t1 <= t0) discard;
+        const int N = 36;
+        float dt = (t1 - t0) / float(N);
+        float t = t0 + dt * hash13(vec3(gl_FragCoord.xy, uT * 60.0));
+        vec3 col = vec3(0.0); float T = 1.0;
+        for (int i = 0; i < N; i++) {
+          vec3 p = ro + rd * t;
+          float rho; float env = envelope(p, rho);
+          if (env > 0.02) {
+            float cl = clumps(p);
+            float dens = env * (0.03 + 3.0 * cl) * 85.0;
+            if (dens > 0.01) {
+              // Light from the engine: dimmed by the smooth ring between, by
+              // the clouds just inward of this point, and by distance.
+              vec3 inward = vec3(-p.x, 0.0, -p.z) / max(rho, 1e-3);
+              float shadow = clumpsCoarse(p + inward * 0.012) * env;
+              float tl = tauToCore(rho, p.y) + shadow * 3.5;
+              float rIn = rho / (TR - TA);
+              float L = exp(-tl) / (rIn * rIn);
+              // Hot inner wall glows yellow-white; deeper dust goes orange, then red-brown.
+              vec3 hot = mix(vec3(1.0, 0.42, 0.14), vec3(1.0, 0.8, 0.55), clamp(L * 1.4, 0.0, 1.0));
+              vec3 emit = hot * L * 3.6 + vec3(0.035, 0.016, 0.01) * env;
+              // The disk's light also catches the top and bottom faces.
+              emit += vec3(0.55, 0.6, 0.75) * 0.08 * smoothstep(0.0, 1.0, abs(p.y) / TB) * exp(-tl * 0.5);
+              float a = 1.0 - exp(-dens * dt);
+              col += T * a * emit;
+              T *= 1.0 - a;
+              if (T < 0.02) break;
+            }
+          }
+          t += dt;
+        }
+        float alpha = 1.0 - T;
+        if (alpha < 0.003) discard;
+        gl_FragColor = vec4(col, alpha);
       }`,
+    side: THREE.BackSide,
     transparent: true,
+    depthWrite: false,
+    depthTest: false,
     blending: THREE.CustomBlending,
     blendSrc: THREE.OneFactor,
     blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: THREE.OneFactor,
+    blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
   });
-  const torus = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.055, 48, 160), torusMat);
-  torus.rotation.x = Math.PI / 2;
-  torus.renderOrder = 0;
+  const torusGeo = new THREE.BoxGeometry(BOX.x * 2, BOX.y * 2, BOX.z * 2);
+  const torus = new THREE.Mesh(torusGeo, torusMat);
+  // Drawn last, so it can hide the jets' roots and the core glow behind dust.
+  torus.renderOrder = 5;
   engine.add(torus);
+  const torusBackMat = torusMat.clone();
+  torusBackMat.uniforms.uBack.value = 1;
+  torusBackMat.uniforms.uT = torusMat.uniforms.uT;
+  const torusBack = new THREE.Mesh(torusGeo, torusBackMat);
+  torusBack.renderOrder = -1;
+  engine.add(torusBack);
 
   // --- Jets ----------------------------------------------------------------
   const jetMat = new THREE.ShaderMaterial({
@@ -203,8 +291,8 @@ export function createQuasarScene(ctx) {
     fact: 'The light comes from gas heated as it spirals in, not from the hole itself.',
   }, 'Black hole & disk', engine);
   add(new THREE.Vector3(0.25, 0.07, 0), {
-    name: 'Dusty torus', type: 'A doughnut of gas and dust',
-    stats: ['Light-years across', 'Glows in infrared, heated by the disk', 'Can hide the core from some angles'],
+    name: 'Dusty torus', type: 'A clumpy ring of dust clouds',
+    stats: ['Light-years across', 'Glows in infrared, heated by the disk', 'Walk round it: edge-on, the dust hides the core'],
     fact: 'Depending on our viewing angle, the same object can look like a quasar or a much dimmer galaxy core.',
   }, 'Dust torus', engine, '#ffb98a');
   add(new THREE.Vector3(0, JET * 0.55, 0.03), {
