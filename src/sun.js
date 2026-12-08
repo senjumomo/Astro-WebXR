@@ -155,7 +155,7 @@ export function makeChromosphere(R) {
         float rim = pow(1.0 - mu, 9.0);
         float spic = 0.6 + 0.8 * vnoise(vObj * 260.0 + vec3(0.0, uTime * 0.4, 0.0));
         float a = rim * spic;
-        gl_FragColor = vec4(vec3(1.0, 0.25, 0.15) * a * 0.8, 1.0);
+        { vec3 glowC = vec3(1.0, 0.25, 0.15) * a * 0.8; gl_FragColor = vec4(glowC, clamp(max(glowC.r, max(glowC.g, glowC.b)) * 0.3, 0.0, 1.0)); }
       }`,
     blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
   });
@@ -236,7 +236,7 @@ export function makeProminences(R, loops, perLoop = 1400) {
         if (d > 1.0) discard;
         float a = exp(-d * 3.0) * vA;
         vec3 col = mix(vec3(1.0, 0.38, 0.12), vec3(1.0, 0.7, 0.4), vHot * 0.5);
-        gl_FragColor = vec4(col * a * 0.45, 1.0);
+        { vec3 glowC = col * a * 0.45; gl_FragColor = vec4(glowC, clamp(max(glowC.r, max(glowC.g, glowC.b)) * 0.3, 0.0, 1.0)); }
       }`,
     blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
   });
@@ -271,7 +271,7 @@ export function makeSunCorona(R, extent = 4.2, strength = 1) {
         float inner = exp(-(r - 1.0) * 14.0) * 1.6;
         float glow = (stream * 1.2 + inner) * smoothstep(${extent.toFixed(2)}, ${(extent * 0.5).toFixed(2)}, r);
         vec3 col = mix(vec3(1.0, 0.62, 0.3), vec3(1.0, 0.93, 0.82), clamp(inner + stream * 0.5, 0.0, 1.0));
-        gl_FragColor = vec4(col * glow * 0.65 * uStrength, 1.0);
+        { vec3 glowC = col * glow * 0.65 * uStrength; gl_FragColor = vec4(glowC, clamp(max(glowC.r, max(glowC.g, glowC.b)) * 0.75, 0.0, 0.85)); }
       }`,
     blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
   });

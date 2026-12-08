@@ -100,7 +100,7 @@ export function createSupernovaScene(ctx) {
             c = mix(c, vec3(1.0, 0.95, 0.85) * (0.4 + dot(c, vec3(0.5))), uHeat);
             // Fade each layer where it turns edge-on to you, so no hard rims show.
             float limb = mix(0.35, 1.0, smoothstep(0.05, 0.55, vFacing));
-            gl_FragColor = vec4(c * w * limb * uBright * uReady, 1.0);
+            { vec3 glowC = c * w * limb * uBright * uReady; gl_FragColor = vec4(glowC, clamp(max(glowC.r, max(glowC.g, glowC.b)) * 0.3, 0.0, 1.0)); }
           }`,
         blending: THREE.AdditiveBlending,
         transparent: true,

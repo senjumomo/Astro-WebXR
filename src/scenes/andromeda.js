@@ -55,7 +55,7 @@ export function createAndromedaScene(ctx) {
           float t = mix(0.45, 0.09 + r * 0.06, smoothstep(0.02, 0.14, r));
           float w = exp(-pow(uH / t, 2.0)) / (t * 1.7725 / uDh);
           vec3 col = texture2D(uMap, uv).rgb;
-          gl_FragColor = vec4(col * w * uReady, 1.0);
+          { vec3 glowC = col * w * uReady; gl_FragColor = vec4(glowC, clamp(max(glowC.r, max(glowC.g, glowC.b)) * 0.3, 0.0, 1.0)); }
         }`,
       blending: THREE.AdditiveBlending,
       transparent: true,

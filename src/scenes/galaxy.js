@@ -51,7 +51,7 @@ export function createGalaxyScene(ctx) {
           // Off-plane slices only carry starlight, not the reddish dust lanes and nebulae.
           float lum = dot(col, vec3(0.3, 0.55, 0.15));
           col = mix(col, vec3(lum) * vec3(1.0, 0.95, 0.85), smoothstep(0.0, 0.5, abs(uH)) * 0.6);
-          gl_FragColor = vec4(col * w * 1.25 * uReady, 1.0);
+          { vec3 glowC = col * w * 1.25 * uReady; gl_FragColor = vec4(glowC, clamp(max(glowC.r, max(glowC.g, glowC.b)) * 0.3, 0.0, 1.0)); }
         }`,
       blending: THREE.AdditiveBlending,
       transparent: true,

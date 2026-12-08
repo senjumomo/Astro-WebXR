@@ -161,7 +161,7 @@ export function makeAurora(R, sunUniform) {
         // Only on the night side.
         float night = smoothstep(0.05, -0.25, dot(normalize(vW - vC), normalize(uSun - vC)));
         float I = shape * rays * surge * night;
-        gl_FragColor = vec4(col * I * 1.1, 1.0);
+        { vec3 glowC = col * I * 1.1; gl_FragColor = vec4(glowC, clamp(max(glowC.r, max(glowC.g, glowC.b)) * 0.3, 0.0, 1.0)); }
       }`,
     blending: THREE.AdditiveBlending,
     transparent: true,
@@ -198,7 +198,7 @@ export function makeAurora(R, sunUniform) {
         float band = exp(-pow((colat - centre) / 2.6, 2.0));
         float patchy = 0.4 + 0.6 * n1(a * 9.0 + uTime * 0.1) * n1(a * 31.0 - uTime * 0.25);
         float night = smoothstep(0.05, -0.25, dot(normalize(vW - vC), normalize(uSun - vC)));
-        gl_FragColor = vec4(vec3(0.2, 1.0, 0.5) * band * patchy * night * 0.55, 1.0);
+        { vec3 glowC = vec3(0.2, 1.0, 0.5) * band * patchy * night * 0.55; gl_FragColor = vec4(glowC, clamp(max(glowC.r, max(glowC.g, glowC.b)) * 0.3, 0.0, 1.0)); }
       }`,
     blending: THREE.AdditiveBlending,
     transparent: true,

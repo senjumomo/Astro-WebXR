@@ -8,7 +8,7 @@
 // quasar's engine.
 
 import * as THREE from 'three';
-import { makeBlackHole, QUASAR_DISK } from './blackhole.js?v=10';
+import { makeBlackHole, QUASAR_DISK } from './blackhole.js?v=11';
 
 const S = 0.011;           // metres per Schwarzschild radius
 const JET = 0.72;          // jet length (m)
@@ -199,7 +199,7 @@ export function createQuasarScene(ctx) {
         float fade = smoothstep(0.0, 0.03, vS) * pow(1.0 - vS, 0.6);
         vec3 col = mix(vec3(0.85, 0.92, 1.0), vec3(0.55, 0.45, 1.0), smoothstep(0.0, 0.9, vS));
         float I = core * fade * (0.35 + 1.1 * knots * knots) * 1.3;
-        gl_FragColor = vec4(col * I, 1.0);
+        { vec3 glowC = col * I; gl_FragColor = vec4(glowC, clamp(max(glowC.r, max(glowC.g, glowC.b)) * 0.3, 0.0, 1.0)); }
       }`,
     blending: THREE.AdditiveBlending,
     transparent: true,
