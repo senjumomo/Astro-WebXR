@@ -3,23 +3,23 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=14';
-import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=14';
+} from './bodies.js?v=15';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=15';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
   makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
-} from './materials.js?v=14';
-import { Button, Card, TextPanel, makeLabel } from './ui.js?v=14';
-import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=14';
-import { createGalaxyScene } from './scenes/galaxy.js?v=14';
-import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=14';
-import { createAndromedaScene } from './scenes/andromeda.js?v=14';
-import { createSupernovaScene } from './scenes/supernova.js?v=14';
-import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=14';
-import { createSunScene, drawSunThumb } from './scenes/sun.js?v=14';
-import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=14';
-import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=14';
+} from './materials.js?v=15';
+import { Button, Card, TextPanel, makeLabel } from './ui.js?v=15';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=15';
+import { createGalaxyScene } from './scenes/galaxy.js?v=15';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=15';
+import { createAndromedaScene } from './scenes/andromeda.js?v=15';
+import { createSupernovaScene } from './scenes/supernova.js?v=15';
+import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=15';
+import { createSunScene, drawSunThumb } from './scenes/sun.js?v=15';
+import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=15';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=15';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
@@ -1019,16 +1019,43 @@ function foveationFor(sc) {
   return IS_STANDALONE ? (sc.foveation ?? 0.5) : 0;
 }
 
+// Flight recorder: each step of entering a session is saved as it happens, so
+// if the page freezes, the next visit can show how far it got.
+const XRLOG_KEY = 'astro-xr-log';
+let xrT0 = 0, xrFrames = 0, xrLastLog = 0;
+function gpuName() {
+  try {
+    const gl = renderer.getContext();
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+  } catch { return 'unknown'; }
+}
+function xrLog(step, extra = {}, reset = false) {
+  try {
+    const d = reset ? {} : JSON.parse(localStorage.getItem(XRLOG_KEY) || '{}');
+    d.steps = d.steps || [];
+    d.steps.push(`${step} (${((performance.now() - xrT0) / 1000).toFixed(1)}s)`);
+    if (d.steps.length > 14) d.steps.splice(2, d.steps.length - 14);
+    Object.assign(d, extra);
+    localStorage.setItem(XRLOG_KEY, JSON.stringify(d));
+  } catch {}
+}
+
 async function startXR(mode) {
   try {
+    xrT0 = performance.now(); xrFrames = 0; xrLastLog = 0;
+    xrLog('requesting session', { mode, scene: activeScene.id, gpu: gpuName(), when: new Date().toISOString(), ended: false }, true);
     const session = await navigator.xr.requestSession(mode, {
       requiredFeatures: ['local-floor'],
       optionalFeatures: ['hand-tracking'],
     });
+    xrLog('session granted');
     sessionMode = mode;
     session.addEventListener('end', onSessionEnd);
     renderer.xr.setFramebufferScaleFactor(IS_STANDALONE ? 1.25 : 1.0);
     await renderer.xr.setSession(session);
+    const layer = session.renderState.baseLayer;
+    xrLog('session set up', { framebuffer: layer ? `${layer.framebufferWidth}x${layer.framebufferHeight}` : 'layers API' });
     renderer.xr.setFoveation(foveationFor(activeScene));
     controls.enabled = false;
     applyPassthrough();
@@ -1037,12 +1064,14 @@ async function startXR(mode) {
     pickerOpen(true);
   } catch (err) {
     console.error(err);
+    xrLog(`failed: ${err.message}`, { ended: true });
     sessionMode = null;
     statusText.textContent = `Could not start ${mode === 'immersive-vr' ? 'VR' : 'mixed reality'}: ${err.message}`;
   }
 }
 
 function onSessionEnd() {
+  xrLog(`ended normally after ${xrFrames} frames`, { ended: true });
   sessionMode = null;
   applyPassthrough();
   scene.background = SPACE_BG;
@@ -1301,8 +1330,30 @@ renderer.setAnimationLoop(() => {
   for (const b of buttonList) b.update(dt);
   updateStatus();
 
+  const logFrame = renderer.xr.isPresenting && (++xrFrames <= 3 || xrFrames === 10 || xrFrames === 60
+    || performance.now() - xrLastLog > 3000);
+  if (logFrame) xrLog(`frame ${xrFrames} start`);
   renderer.render(scene, camera);
+  if (logFrame) {
+    xrLastLog = performance.now();
+    xrLog(`frame ${xrFrames} drawn (${(dt * 1000).toFixed(0)} ms since last)`);
+  }
 });
+
+// Show the GPU in use, and how the last session went if it did not end cleanly.
+{
+  const diag = document.getElementById('diag');
+  let text = `GPU: ${gpuName()}`;
+  try {
+    const d = JSON.parse(localStorage.getItem(XRLOG_KEY) || 'null');
+    if (d && !d.ended) {
+      text += `\nLast ${d.mode === 'immersive-vr' ? 'VR' : 'MR'} session (${d.scene}, ${d.when?.slice(0, 16).replace('T', ' ')}) stopped without ending.`
+        + `\nIts GPU: ${d.gpu} · headset image: ${d.framebuffer ?? 'n/a'}`
+        + `\nLast steps: ${d.steps.slice(-5).join(' → ')}`;
+    }
+  } catch {}
+  diag.textContent = text;
+}
 
 rebuildOrbits(jd);
 
