@@ -68,6 +68,13 @@ export function drawIcon(ctx, name, cx, cy, s, color) {
     case 'orbit': ctx.beginPath(); ctx.ellipse(0, 0, 10, 5, -0.5, 0, Math.PI * 2); ctx.stroke(); ctx.beginPath(); ctx.ellipse(0, 0, 10, 5, 0.6, 0, Math.PI * 2); ctx.stroke(); circle(0, 0, 2.4, true); break;
     case 'triple': circle(-4, -2, 3.6, true); circle(4, -2, 3, true); circle(0, 7, 1.8, true); ctx.beginPath(); ctx.ellipse(0, 0, 11, 9, 0, 0, Math.PI * 2); ctx.stroke(); break;
     case 'probe': ctx.beginPath(); ctx.moveTo(0, -5); ctx.lineTo(4, 0); ctx.lineTo(0, 5); ctx.lineTo(-4, 0); ctx.closePath(); ctx.fill(); ctx.beginPath(); ctx.arc(0, 0, 9, -0.7, 0.7); ctx.stroke(); ctx.beginPath(); ctx.arc(0, 0, 9, Math.PI - 0.7, Math.PI + 0.7); ctx.stroke(); break;
+    case 'prev': tri(3, -1); ctx.fillRect(-9, -7, 2.5, 14); break;
+    case 'next': tri(-3, 1); ctx.fillRect(6.5, -7, 2.5, 14); break;
+    case 'zoomin': case 'zoomout':
+      circle(-2, -2, 7); ctx.beginPath(); ctx.moveTo(3, 3); ctx.lineTo(9, 9); ctx.moveTo(-5.5, -2); ctx.lineTo(1.5, -2);
+      if (name === 'zoomin') { ctx.moveTo(-2, -5.5); ctx.lineTo(-2, 1.5); }
+      ctx.stroke(); break;
+    case 'fit': for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { ctx.beginPath(); ctx.moveTo(x * 9, y * 4); ctx.lineTo(x * 9, y * 8); ctx.lineTo(x * 5, y * 8); ctx.stroke(); } break;
     case 'clear': ctx.beginPath(); ctx.moveTo(-7, -7); ctx.lineTo(7, 7); ctx.moveTo(7, -7); ctx.lineTo(-7, 7); ctx.stroke(); break;
     default: break;
   }

@@ -16,7 +16,7 @@
 // much faster than real ones so you can watch them.
 
 import * as THREE from 'three';
-import { TextPanel } from '../ui.js?v=25';
+import { TextPanel } from '../ui.js?v=26';
 
 const GM = 600;              // sets the time scale: a circular orbit at r = 20 takes ~23 s
 const C2 = GM / 0.5;         // c^2, from r_s = 2GM/c^2 = 1

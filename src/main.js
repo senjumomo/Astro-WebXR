@@ -3,24 +3,25 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=25';
-import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=25';
+} from './bodies.js?v=26';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=26';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
   makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
-} from './materials.js?v=25';
-import { Button, Card, TextPanel, GlassPanel, makeLabel } from './ui.js?v=25';
-import { Bloom } from './bloom.js?v=25';
-import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=25';
-import { createGalaxyScene } from './scenes/galaxy.js?v=25';
-import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=25';
-import { createAndromedaScene } from './scenes/andromeda.js?v=25';
-import { createSupernovaScene } from './scenes/supernova.js?v=25';
-import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=25';
-import { createSunScene, drawSunThumb } from './scenes/sun.js?v=25';
-import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=25';
-import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=25';
+} from './materials.js?v=26';
+import { Button, Card, TextPanel, GlassPanel, makeLabel } from './ui.js?v=26';
+import { Bloom } from './bloom.js?v=26';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=26';
+import { createGalaxyScene } from './scenes/galaxy.js?v=26';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=26';
+import { createAndromedaScene } from './scenes/andromeda.js?v=26';
+import { createSupernovaScene } from './scenes/supernova.js?v=26';
+import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=26';
+import { createSunScene, drawSunThumb } from './scenes/sun.js?v=26';
+import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=26';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=26';
+import { createGigapixelScene, drawGigapixelThumb } from './scenes/gigapixel.js?v=26';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
@@ -641,6 +642,7 @@ const SCENE_LIST = [
   { id: 'andromeda', make: () => createAndromedaScene(sceneCtx) },
   { id: 'supernova', make: () => createSupernovaScene(sceneCtx) },
   { id: 'quasar', make: () => createQuasarScene(sceneCtx) },
+  { id: 'gigapixel', make: () => createGigapixelScene(sceneCtx) },
 ];
 const SCENE_INFO = {
   solar: solarScene,
@@ -653,6 +655,7 @@ const SCENE_INFO = {
   andromeda: { title: 'Andromeda', blurb: 'Our giant neighbour galaxy', accent: '#e8c8a0', thumb: `assets/textures/andromeda_thumb.jpg?v=${ASSET_VERSION}` },
   supernova: { title: 'Supernova', blurb: 'Cassiopeia A, exploding', accent: '#ff7a50', thumb: `assets/textures/supernova_thumb.jpg?v=${ASSET_VERSION}` },
   quasar: { title: 'Quasar', blurb: 'A black hole outshining galaxies', accent: '#9fb8ff', thumb: drawQuasarThumb },
+  gigapixel: { title: 'Gigapixel', blurb: 'Hubble & Webb, fully zoomable', accent: '#7fd4ff', thumb: drawGigapixelThumb },
 };
 const builtScenes = new Map();
 let activeScene = null;
@@ -783,7 +786,7 @@ function layoutPanel(sc) {
   objectRow.visible = objs.length > 0;
   if (objs.length) {
     y -= GAP;
-    captions.push({ text: 'Add to the scene', y: PANEL_TOP - (y - CAPTION_H / 2) });
+    captions.push({ text: sc.objectsCaption || 'Add to the scene', y: PANEL_TOP - (y - CAPTION_H / 2) });
     y -= CAPTION_H;
     const row = objs.map((o) => o.button);
     for (const b of row) objectRow.add(b.mesh);
@@ -1003,7 +1006,15 @@ function endGrab(st, reason) {
   if (!st.grab.delete(reason)) return;
   resetGrab();
 }
+function imageGrab(start) {
+  const sc = activeScene;
+  if (!sc?.handleGrab || !renderer.xr.isPresenting) return false;
+  const head = renderer.xr.getCamera().getWorldPosition(new THREE.Vector3());
+  sc.handleGrab(grabbers().slice(0, 2).map((st) => controllerPos(st)), head, start);
+  return true;
+}
 function resetGrab() {
+  if (imageGrab(true)) return;
   const g = grabbers();
   grabBase.pos.copy(system.position);
   grabBase.scale = system.scale.x;
@@ -1018,6 +1029,7 @@ function resetGrab() {
   }
 }
 function updateGrab() {
+  if (imageGrab(false)) return;
   const g = grabbers();
   if (g.length === 1) {
     system.position.copy(grabBase.pos).add(controllerPos(g[0]).sub(grabBase.a));
@@ -1040,7 +1052,9 @@ function updateGamepads(dt) {
     const x = gp.axes[2] ?? 0, y = gp.axes[3] ?? 0;
     if (!st.stickLatch && Math.abs(x) > 0.7) { st.stickLatch = true; changeSpeed(x > 0 ? 1 : -1); buzz(st, 0.3, 20); }
     if (Math.abs(x) < 0.3) st.stickLatch = false;
-    if (Math.abs(y) > 0.2 && grabbers().length < 2) {
+    if (Math.abs(y) > 0.2 && activeScene.zoomBy) {
+      activeScene.zoomBy(Math.exp(y * dt * 1.6));
+    } else if (Math.abs(y) > 0.2 && grabbers().length < 2) {
       const s = THREE.MathUtils.clamp(system.scale.x * Math.exp(-y * dt * 1.2), 0.15, 8);
       system.scale.setScalar(s);
       resetGrab();
