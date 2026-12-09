@@ -98,6 +98,30 @@ export function createBlackHoleScene(ctx) {
 export const GARGANTUA = { hot: [1.0, 0.96, 0.9], warm: [1.0, 0.72, 0.4], cool: [0.8, 0.36, 0.12], bright: 1.9 };
 export const QUASAR_DISK = { hot: [0.92, 0.96, 1.0], warm: [0.72, 0.82, 1.0], cool: [0.95, 0.6, 0.45], bright: 1.6 };
 
+// Shared noise lattice: the shader's hash13 at each integer point, wrapping.
+const NOISE_N = 64;
+let noiseTex = null;
+function noiseTexture() {
+  if (noiseTex) return noiseTex;
+  const N = NOISE_N, data = new Uint8Array(N * N * N);
+  const fract = (v) => v - Math.floor(v);
+  for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    let px = fract(x * 0.1031), py = fract(y * 0.1031), pz = fract(z * 0.1031);
+    const d = px * (pz + 31.32) + py * (py + 31.32) + pz * (px + 31.32);
+    px += d; py += d; pz += d;
+    data[(z * N + y) * N + x] = Math.round(fract((px + py) * pz) * 255);
+  }
+  noiseTex = new THREE.Data3DTexture(data, N, N, N);
+  noiseTex.format = THREE.RedFormat;
+  noiseTex.type = THREE.UnsignedByteType;
+  noiseTex.minFilter = noiseTex.magFilter = THREE.LinearFilter;
+  noiseTex.wrapS = noiseTex.wrapT = noiseTex.wrapR = THREE.RepeatWrapping;
+  noiseTex.unpackAlignment = 1;
+  noiseTex.generateMipmaps = false;
+  noiseTex.needsUpdate = true;
+  return noiseTex;
+}
+
 export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = true } = {}) {
   // High quality (a PC GPU): 4 rays per pixel, finer integration steps and an
   // extra octave of filaments. Standard (the headset) is unchanged.
@@ -111,6 +135,7 @@ export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = t
     uSky: { value: 0 },
     uSkyMap: { value: null },
     uDirToSky: { value: new THREE.Matrix3() },
+    uNoise: { value: noiseTexture() },
   };
 
   const mat = new THREE.ShaderMaterial({
@@ -138,10 +163,13 @@ export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = t
       const float PI = 3.14159265;
 
       float hash13(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+      uniform highp sampler3D uNoise;
+      // Value noise from a pre-computed lattice: hardware linear filtering at
+      // smoothstep-warped coordinates gives the same smooth noise as hashing the
+      // 8 corners in the shader, for one texture read.
       float vnoise(vec3 p) {
         vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-        return mix(mix(mix(hash13(i), hash13(i + vec3(1,0,0)), f.x), mix(hash13(i + vec3(0,1,0)), hash13(i + vec3(1,1,0)), f.x), f.y),
-                   mix(mix(hash13(i + vec3(0,0,1)), hash13(i + vec3(1,0,1)), f.x), mix(hash13(i + vec3(0,1,1)), hash13(i + vec3(1,1,1)), f.x), f.y), f.z);
+        return texture(uNoise, (i + f + 0.5) * ${(1 / NOISE_N).toFixed(8)}).r;
       }
       // Streaky gas: fine in radius, stretched along the orbit.
       float streaks(float r, float phi) {

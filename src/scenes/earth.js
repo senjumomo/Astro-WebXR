@@ -3,7 +3,7 @@
 // the simulation clock (sidereal time and Earth's real orbital position).
 
 import * as THREE from 'three';
-import { makeScatteringAtmosphere, makeAurora } from '../atmosphere.js?v=20';
+import { makeScatteringAtmosphere, makeAurora } from '../atmosphere.js?v=21';
 
 const EARTH_R = 0.16;
 const MOON_DIST = 0.6;

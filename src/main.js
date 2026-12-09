@@ -3,24 +3,24 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=20';
-import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=20';
+} from './bodies.js?v=21';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=21';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
   makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
-} from './materials.js?v=20';
-import { Button, Card, TextPanel, makeLabel } from './ui.js?v=20';
-import { Bloom } from './bloom.js?v=20';
-import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=20';
-import { createGalaxyScene } from './scenes/galaxy.js?v=20';
-import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=20';
-import { createAndromedaScene } from './scenes/andromeda.js?v=20';
-import { createSupernovaScene } from './scenes/supernova.js?v=20';
-import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=20';
-import { createSunScene, drawSunThumb } from './scenes/sun.js?v=20';
-import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=20';
-import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=20';
+} from './materials.js?v=21';
+import { Button, Card, TextPanel, makeLabel } from './ui.js?v=21';
+import { Bloom } from './bloom.js?v=21';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=21';
+import { createGalaxyScene } from './scenes/galaxy.js?v=21';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=21';
+import { createAndromedaScene } from './scenes/andromeda.js?v=21';
+import { createSupernovaScene } from './scenes/supernova.js?v=21';
+import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=21';
+import { createSunScene, drawSunThumb } from './scenes/sun.js?v=21';
+import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=21';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=21';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
