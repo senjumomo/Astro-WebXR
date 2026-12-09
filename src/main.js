@@ -3,24 +3,24 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=18';
-import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=18';
+} from './bodies.js?v=19';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=19';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
   makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
-} from './materials.js?v=18';
-import { Button, Card, TextPanel, makeLabel } from './ui.js?v=18';
-import { Bloom } from './bloom.js?v=18';
-import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=18';
-import { createGalaxyScene } from './scenes/galaxy.js?v=18';
-import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=18';
-import { createAndromedaScene } from './scenes/andromeda.js?v=18';
-import { createSupernovaScene } from './scenes/supernova.js?v=18';
-import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=18';
-import { createSunScene, drawSunThumb } from './scenes/sun.js?v=18';
-import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=18';
-import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=18';
+} from './materials.js?v=19';
+import { Button, Card, TextPanel, makeLabel } from './ui.js?v=19';
+import { Bloom } from './bloom.js?v=19';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=19';
+import { createGalaxyScene } from './scenes/galaxy.js?v=19';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=19';
+import { createAndromedaScene } from './scenes/andromeda.js?v=19';
+import { createSupernovaScene } from './scenes/supernova.js?v=19';
+import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=19';
+import { createSunScene, drawSunThumb } from './scenes/sun.js?v=19';
+import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=19';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=19';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
@@ -737,6 +737,46 @@ buttons.guides.set({ active: true });
   controlPanel.add(b.mesh);
 });
 
+// Frame-rate readout in the headset (hide with ?fps=0). It trails your gaze at
+// the lower left so you can watch a scene and read it at the same time.
+const FPS_ON = new URLSearchParams(window.location.search).get('fps') !== '0';
+const fpsPanel = new TextPanel(0.2, 0.042);
+fpsPanel.mesh.visible = false;
+fpsPanel.mesh.renderOrder = 30;
+scene.add(fpsPanel.mesh);
+const fpsStats = { frames: 0, t: 0, worst: 0, snap: true };
+const fpsHead = new THREE.Vector3(), fpsQuat = new THREE.Quaternion(), fpsTarget = new THREE.Vector3();
+function updateFps(dt) {
+  const on = FPS_ON && renderer.xr.isPresenting;
+  fpsPanel.mesh.visible = on;
+  if (!on) { fpsStats.snap = true; return; }
+  fpsStats.frames++;
+  fpsStats.t += dt;
+  fpsStats.worst = Math.max(fpsStats.worst, dt);
+  if (fpsStats.t >= 0.5) {
+    const fps = fpsStats.frames / fpsStats.t;
+    const layer = renderer.xr.getBaseLayer?.();
+    const w = layer?.textureWidth ?? layer?.framebufferWidth, h = layer?.textureHeight ?? layer?.framebufferHeight;
+    // A projection layer's texture is per eye; a WebGL layer holds both eyes side by side.
+    const eye = w ? (layer.textureWidth ? `${w}×${h}` : `${Math.round(w / 2)}×${h}`) : 'n/a';
+    const hz = renderer.xr.getSession()?.frameRate;
+    fpsPanel.setLines([
+      { text: `${fps.toFixed(1)} fps  ${(1000 / fps).toFixed(1)} ms  (worst ${(fpsStats.worst * 1000).toFixed(0)})`, size: 0.3, weight: 700, color: fps < (hz || 72) * 0.92 ? '#ffb070' : '#bff0c8' },
+      { text: `eye ${eye}${hz ? ` · ${Math.round(hz)} Hz` : ''} · ${QUALITY}`, size: 0.24, color: '#c8d0e8' },
+    ], { align: 'left' });
+    fpsStats.frames = 0;
+    fpsStats.t = 0;
+    fpsStats.worst = 0;
+  }
+  const cam = renderer.xr.getCamera();
+  cam.getWorldPosition(fpsHead);
+  cam.getWorldQuaternion(fpsQuat);
+  fpsTarget.set(-0.14, -0.16, -0.6).applyQuaternion(fpsQuat).add(fpsHead);
+  if (fpsStats.snap) { fpsPanel.mesh.position.copy(fpsTarget); fpsStats.snap = false; }
+  else fpsPanel.mesh.position.lerp(fpsTarget, 1 - Math.exp(-dt * 5));
+  fpsPanel.mesh.lookAt(fpsHead);
+}
+
 // Scene picker: a grid of cards that opens above the panel.
 const picker = new THREE.Group();
 picker.visible = false;
@@ -1363,6 +1403,7 @@ renderer.setAnimationLoop(() => {
   updatePointers();
   for (const b of buttonList) b.update(dt);
   updateStatus();
+  updateFps(dt);
 
   const logFrame = renderer.xr.isPresenting && (++xrFrames <= 3 || xrFrames === 10 || xrFrames === 60
     || performance.now() - xrLastLog > 3000);
