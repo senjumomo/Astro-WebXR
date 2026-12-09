@@ -10,7 +10,7 @@
 // Units inside the shader: the Schwarzschild radius r_s = 1.
 
 import * as THREE from 'three';
-import { makeBlackHoleExtras } from './bhextras.js?v=24';
+import { makeBlackHoleExtras } from './bhextras.js?v=25';
 
 const S = 0.03;          // metres per Schwarzschild radius
 const R_IN = 2.6;        // disk inner edge (r_s); the ISCO is 3 r_s

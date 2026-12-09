@@ -3,24 +3,24 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=24';
-import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=24';
+} from './bodies.js?v=25';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=25';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
   makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
-} from './materials.js?v=24';
-import { Button, Card, TextPanel, GlassPanel, makeLabel } from './ui.js?v=24';
-import { Bloom } from './bloom.js?v=24';
-import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=24';
-import { createGalaxyScene } from './scenes/galaxy.js?v=24';
-import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=24';
-import { createAndromedaScene } from './scenes/andromeda.js?v=24';
-import { createSupernovaScene } from './scenes/supernova.js?v=24';
-import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=24';
-import { createSunScene, drawSunThumb } from './scenes/sun.js?v=24';
-import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=24';
-import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=24';
+} from './materials.js?v=25';
+import { Button, Card, TextPanel, GlassPanel, makeLabel } from './ui.js?v=25';
+import { Bloom } from './bloom.js?v=25';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=25';
+import { createGalaxyScene } from './scenes/galaxy.js?v=25';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=25';
+import { createAndromedaScene } from './scenes/andromeda.js?v=25';
+import { createSupernovaScene } from './scenes/supernova.js?v=25';
+import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=25';
+import { createSunScene, drawSunThumb } from './scenes/sun.js?v=25';
+import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=25';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=25';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
@@ -914,7 +914,7 @@ function rayFromObject(obj) {
 
 function pick() {
   if (controlPanel.visible) {
-    const shown = buttonMeshes.filter((m) => m.parent.visible);
+    const shown = buttonMeshes.filter((m) => m.parent?.visible);
     const hits = raycaster.intersectObjects(shown, false);
     if (hits.length) return { button: hits[0].object.userData.button, point: hits[0].point, distance: hits[0].distance };
   }
