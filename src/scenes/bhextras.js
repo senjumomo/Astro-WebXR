@@ -16,7 +16,7 @@
 // much faster than real ones so you can watch them.
 
 import * as THREE from 'three';
-import { TextPanel } from '../ui.js?v=23';
+import { TextPanel } from '../ui.js?v=24';
 
 const GM = 600;              // sets the time scale: a circular orbit at r = 20 takes ~23 s
 const C2 = GM / 0.5;         // c^2, from r_s = 2GM/c^2 = 1
@@ -366,6 +366,93 @@ export function makeBlackHoleExtras(ctx, { parent, uniforms, baseBright }) {
     }
   }
 
+  // ------------------------------------------------------------ Alpha Centauri
+  // A hierarchical triple: A and B on a tight eccentric orbit (e = 0.52, like
+  // the real pair), Proxima looping around them both, the whole system in orbit
+  // around the hole. Full three-body gravity between the stars, plus the hole.
+  const TRI = [
+    { name: 'A', gm: 19, colour: [1.0, 0.93, 0.72], size: 1.15 },
+    { name: 'B', gm: 16, colour: [1.0, 0.76, 0.45], size: 0.95 },
+    { name: 'Proxima', gm: 1.5, colour: [1.0, 0.42, 0.3], size: 0.55 },
+  ];
+  const TRI_TRAIL = 700, TRI_DT = 1 / 30, TRI_H = 0.003;
+  const tri = { on: false, p: new Float64Array(9), v: new Float64Array(9), trail: TRI.map(() => new Float32Array(TRI_TRAIL * 3)),
+    head: 0, filled: 0, acc: 0 };
+  function startTriple() {
+    const R = 44, phi = Math.atan2(camLocal.z, camLocal.x) - 1.1;
+    const C = new THREE.Vector3(Math.cos(phi) * R, 2, Math.sin(phi) * R);
+    const V = new THREE.Vector3(-Math.sin(phi), 0, Math.cos(phi)).multiplyScalar(Math.sqrt(GM / R));
+    // Binary plane tilted 35 degrees to the disk.
+    const n = new THREE.Vector3(Math.sin(0.6), Math.cos(0.6), 0).normalize();
+    const u = new THREE.Vector3(0, 0, 1).cross(n).normalize(), w = new THREE.Vector3().crossVectors(n, u);
+    const gAB = TRI[0].gm + TRI[1].gm, a = 1.2, e = 0.52;
+    const ra = a * (1 + e), va = Math.sqrt(gAB * (1 - e) / (a * (1 + e)));
+    const fA = TRI[1].gm / gAB, fB = TRI[0].gm / gAB;
+    const set = (i, p, v) => { tri.p.set([p.x, p.y, p.z], i * 3); tri.v.set([v.x, v.y, v.z], i * 3); };
+    set(0, u.clone().multiplyScalar(ra * fA), w.clone().multiplyScalar(va * fA));
+    set(1, u.clone().multiplyScalar(-ra * fB), w.clone().multiplyScalar(-va * fB));
+    // Proxima: around both, slightly out of plane. (Checked: stays bound for minutes.)
+    const aP = 4.8, vP = Math.sqrt((gAB + TRI[2].gm) / aP);
+    set(2, w.clone().multiplyScalar(aP).addScaledVector(n, 0.5), u.clone().multiplyScalar(vP));
+    // Move to the system's centre of mass, on its orbit around the hole.
+    const gTot = gAB + TRI[2].gm;
+    for (let k = 0; k < 3; k++) {
+      let cp = 0, cv = 0;
+      for (let i = 0; i < 3; i++) { cp += tri.p[i * 3 + k] * TRI[i].gm; cv += tri.v[i * 3 + k] * TRI[i].gm; }
+      for (let i = 0; i < 3; i++) {
+        tri.p[i * 3 + k] += C.getComponent(k) - cp / gTot;
+        tri.v[i * 3 + k] += V.getComponent(k) - cv / gTot;
+      }
+    }
+    tri.head = 0; tri.filled = 0; tri.acc = 0; tri.on = true;
+    narrate('Alpha Centauri: A and B circle each other, Proxima loops around both. Three-body gravity has no exact solution', 10);
+  }
+  const triAcc = new Float64Array(9);
+  function triForces() {
+    for (let i = 0; i < 3; i++) {
+      accel(tri.p[i * 3], tri.p[i * 3 + 1], tri.p[i * 3 + 2], tri.v[i * 3], tri.v[i * 3 + 1], tri.v[i * 3 + 2], acc);
+      triAcc[i * 3] = acc[0]; triAcc[i * 3 + 1] = acc[1]; triAcc[i * 3 + 2] = acc[2];
+      for (let j = 0; j < 3; j++) {
+        if (j === i) continue;
+        const dx = tri.p[j * 3] - tri.p[i * 3], dy = tri.p[j * 3 + 1] - tri.p[i * 3 + 1], dz = tri.p[j * 3 + 2] - tri.p[i * 3 + 2];
+        const d2 = dx * dx + dy * dy + dz * dz + 0.01;
+        const k = TRI[j].gm / (d2 * Math.sqrt(d2));
+        triAcc[i * 3] += dx * k; triAcc[i * 3 + 1] += dy * k; triAcc[i * 3 + 2] += dz * k;
+      }
+    }
+  }
+  function updateTriple(dt) {
+    if (!tri.on) return;
+    const n = Math.min(Math.ceil(Math.abs(dt) / TRI_H), 200);
+    const h = n ? dt / n : 0;
+    for (let s = 0; s < n; s++) {
+      triForces();
+      for (let k = 0; k < 9; k++) tri.v[k] += triAcc[k] * h * 0.5;
+      for (let k = 0; k < 9; k++) tri.p[k] += tri.v[k] * h;
+      triForces();
+      for (let k = 0; k < 9; k++) tri.v[k] += triAcc[k] * h * 0.5;
+    }
+    tri.acc += Math.abs(dt);
+    while (tri.acc >= TRI_DT) {
+      tri.acc -= TRI_DT;
+      TRI.forEach((_, i) => tri.trail[i].set(tri.p.subarray(i * 3, i * 3 + 3), tri.head * 3));
+      tri.head = (tri.head + 1) % TRI_TRAIL;
+      tri.filled = Math.min(tri.filled + 1, TRI_TRAIL);
+    }
+    TRI.forEach((star, i) => {
+      const c = star.colour, t = tri.trail[i];
+      for (let k = 0; k < tri.filled; k += 2) {
+        const idx = (tri.head - 1 - k + TRI_TRAIL) % TRI_TRAIL;
+        const age = k / TRI_TRAIL;
+        emit(t[idx * 3], t[idx * 3 + 1], t[idx * 3 + 2], c[0], c[1], c[2], 0.45 * (1 - age) * (1 - age), 0.12);
+      }
+      emit(tri.p[i * 3], tri.p[i * 3 + 1], tri.p[i * 3 + 2], c[0], c[1], c[2], 1.8, star.size);
+    });
+    // Too close to the hole and it is torn apart (the Hills mechanism flings one star away).
+    const r = Math.hypot(tri.p[0], tri.p[1], tri.p[2]);
+    if (r > 200) tri.on = false;
+  }
+
   // ------------------------------------------------------------ probe
   const probe = { on: false, p: new Float32Array(3), v: new Float32Array(3), blink: 0, t: 0, trail: [], labelT: 0 };
   const probeLabel = new TextPanel(0.13, 0.034);
@@ -430,6 +517,7 @@ export function makeBlackHoleExtras(ctx, { parent, uniforms, baseBright }) {
     updateOrbits(dt);
     updateCompanion(dt, env.elapsed);
     updateTde(dt);
+    updateTriple(dt);
     updateProbe(dt);
     if (probe.on) probeLabel.mesh.lookAt(env.camPos);
     geo.setDrawRange(0, count);
@@ -447,8 +535,9 @@ export function makeBlackHoleExtras(ctx, { parent, uniforms, baseBright }) {
     { id: 'star', label: 'Drop star', icon: 'drop', run: dropStar, busy: () => tde.state !== 'idle' },
     { id: 'companion', label: 'Companion', icon: 'binary', toggle: true, run: () => (stream.on ? stopCompanion() : startCompanion()), active: () => stream.on },
     { id: 'orbits', label: 'Star orbits', icon: 'orbit', toggle: true, run: () => (orbits.on ? (orbits.on = false) : startOrbits()), active: () => orbits.on },
+    { id: 'triple', label: 'Alpha Cen', icon: 'triple', toggle: true, run: () => (tri.on ? (tri.on = false) : startTriple()), active: () => tri.on },
     { id: 'probe', label: 'Probe', icon: 'probe', run: sendProbe, busy: () => probe.on },
-    { id: 'clear', label: 'Clear', icon: 'clear', run: () => { stopCompanion(); orbits.on = false; tde.state = 'idle'; probe.on = false; flare = 0; say.text = null; } },
+    { id: 'clear', label: 'Clear', icon: 'clear', run: () => { stopCompanion(); orbits.on = false; tri.on = false; tde.state = 'idle'; probe.on = false; flare = 0; say.text = null; } },
   ];
   return { group, update, objects, get narration() { return say.text; } };
 }

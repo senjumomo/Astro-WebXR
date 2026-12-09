@@ -66,6 +66,7 @@ export function drawIcon(ctx, name, cx, cy, s, color) {
     }
     case 'binary': circle(-5, 0, 5.5, true); circle(7, 0, 2.6); ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(3, -4, 5, -1); ctx.stroke(); break;
     case 'orbit': ctx.beginPath(); ctx.ellipse(0, 0, 10, 5, -0.5, 0, Math.PI * 2); ctx.stroke(); ctx.beginPath(); ctx.ellipse(0, 0, 10, 5, 0.6, 0, Math.PI * 2); ctx.stroke(); circle(0, 0, 2.4, true); break;
+    case 'triple': circle(-4, -2, 3.6, true); circle(4, -2, 3, true); circle(0, 7, 1.8, true); ctx.beginPath(); ctx.ellipse(0, 0, 11, 9, 0, 0, Math.PI * 2); ctx.stroke(); break;
     case 'probe': ctx.beginPath(); ctx.moveTo(0, -5); ctx.lineTo(4, 0); ctx.lineTo(0, 5); ctx.lineTo(-4, 0); ctx.closePath(); ctx.fill(); ctx.beginPath(); ctx.arc(0, 0, 9, -0.7, 0.7); ctx.stroke(); ctx.beginPath(); ctx.arc(0, 0, 9, Math.PI - 0.7, Math.PI + 0.7); ctx.stroke(); break;
     case 'clear': ctx.beginPath(); ctx.moveTo(-7, -7); ctx.lineTo(7, 7); ctx.moveTo(7, -7); ctx.lineTo(-7, 7); ctx.stroke(); break;
     default: break;
