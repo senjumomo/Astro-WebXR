@@ -93,6 +93,12 @@ no passthrough, so space surrounds you.
 - Fixed foveated rendering is on in the headset (strongest in the heaviest scenes) and
   off on a PC.
 
+## Native Quest app (experimental)
+
+`native/` holds a native OpenXR build for Quest 3, to sideload as an APK. Stage 1
+shows the black hole with SpaceWarp, passthrough and the same shaders as the web
+build. See [native/README.md](native/README.md).
+
 ## Layout
 
 ```

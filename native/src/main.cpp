@@ -1,0 +1,1224 @@
+// Astro XR native (Quest 3) - stage 1.
+//
+// A native OpenXR + OpenGL ES 3.2 app showing the ray-traced black hole from
+// the web build, with passthrough, Application SpaceWarp, fixed foveation,
+// sustained-high CPU/GPU levels and a choice of display refresh rate.
+//
+// Controls (Touch controllers):
+//   Right trigger   SpaceWarp on/off        A  quality Standard/High
+//   Left trigger    foveation on/off        B  passthrough on/off
+//   Left stick click  refresh rate          X  recenter      Y  stats panel
+//   Right grip      grab and move           Right stick up/down  scale
+
+#include <android/asset_manager.h>
+#include <android/log.h>
+#include <android_native_app_glue.h>
+#include <jni.h>
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES3/gl32.h>
+#include <GLES2/gl2ext.h>
+
+#define XR_USE_PLATFORM_ANDROID
+#define XR_USE_GRAPHICS_API_OPENGL_ES
+#include <openxr/openxr.h>
+#include <openxr/openxr_platform.h>
+
+#include <time.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "xmath.h"
+
+#define STB_EASY_FONT_IMPLEMENTATION
+#include "../third_party/stb_easy_font.h"
+
+#define LOG(...) __android_log_print(ANDROID_LOG_INFO, "AstroXR", __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "AstroXR", __VA_ARGS__)
+
+static bool xrOk(XrResult r, const char* what) {
+  if (XR_FAILED(r)) { LOGE("%s failed: %d", what, (int)r); return false; }
+  return true;
+}
+#define XR(call) xrOk((call), #call)
+
+static double nowSeconds() {
+  timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return t.tv_sec + t.tv_nsec * 1e-9;
+}
+
+// ---------------------------------------------------------------- scene numbers
+// Same values as src/scenes/blackhole.js so it looks and sits the same.
+static const float S = 0.03f;         // shader units -> metres
+static const float XR_SCALE = 1.6f;   // scene.xrScale
+static const float R_OUT = 12.0f;
+static const float R_BOUND = 16.0f;
+static const float NEAR_Z = 0.05f, FAR_Z = 100.0f;
+
+// ---------------------------------------------------------------- GL helpers
+static GLuint compile(GLenum type, const std::string& src, const char* name) {
+  GLuint s = glCreateShader(type);
+  const char* p = src.c_str();
+  glShaderSource(s, 1, &p, nullptr);
+  glCompileShader(s);
+  GLint ok = 0;
+  glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+  if (!ok) {
+    char log[4096];
+    glGetShaderInfoLog(s, sizeof log, nullptr, log);
+    LOGE("shader %s: %s", name, log);
+  }
+  return s;
+}
+
+static GLuint link(const std::string& vs, const std::string& fs, const char* name) {
+  GLuint p = glCreateProgram();
+  GLuint v = compile(GL_VERTEX_SHADER, vs, name), f = compile(GL_FRAGMENT_SHADER, fs, name);
+  glAttachShader(p, v);
+  glAttachShader(p, f);
+  glBindAttribLocation(p, 0, "position");
+  glBindAttribLocation(p, 1, "color");
+  glLinkProgram(p);
+  GLint ok = 0;
+  glGetProgramiv(p, GL_LINK_STATUS, &ok);
+  if (!ok) {
+    char log[4096];
+    glGetProgramInfoLog(p, sizeof log, nullptr, log);
+    LOGE("program %s: %s", name, log);
+  }
+  glDeleteShader(v);
+  glDeleteShader(f);
+  return p;
+}
+
+static std::string readAsset(AAssetManager* am, const char* path) {
+  AAsset* a = AAssetManager_open(am, path, AASSET_MODE_BUFFER);
+  if (!a) { LOGE("missing asset %s", path); return ""; }
+  std::string s((const char*)AAsset_getBuffer(a), AAsset_getLength(a));
+  AAsset_close(a);
+  return s;
+}
+
+// The web fragment shaders are WebGL1-style (three.js ShaderMaterial). Wrap them
+// for GLSL ES 3.20 and keep their output bytes identical to the browser: their
+// colour is display-encoded, so it is linearised here and the sRGB swapchain
+// encodes it straight back.
+static std::string wrapWebFragment(std::string src) {
+  size_t at = src.find("void main()");
+  if (at != std::string::npos) src.replace(at, 11, "void astro_main()");
+  std::string head =
+      "#version 320 es\n"
+      "precision highp float;\n"
+      "precision highp int;\n"
+      "#define varying in\n"
+      "#define texture2D texture\n"
+      "layout(location = 0) out vec4 astro_FragColor;\n"
+      "#define gl_FragColor astro_FragColor\n"
+      "uniform float uLinearize;\n";
+  std::string tail =
+      "\nvec3 astro_srgb2lin(vec3 c) {\n"
+      "  return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));\n"
+      "}\n"
+      "void main() {\n"
+      "  astro_main();\n"
+      "  vec4 c = clamp(astro_FragColor, 0.0, 1.0);\n"
+      "  if (uLinearize > 0.5) c.rgb = astro_srgb2lin(c.rgb);\n"
+      "  astro_FragColor = c;\n"
+      "}\n";
+  return head + src + tail;
+}
+
+static const char* VOLUME_VS = R"(#version 320 es
+layout(location = 0) in vec3 position;
+uniform mat4 uMVP;
+uniform vec3 uCamLocal;
+out vec3 vLocal;
+out vec3 vCam;
+void main() {
+  vLocal = position;
+  vCam = uCamLocal;
+  gl_Position = uMVP * vec4(position, 1.0);
+})";
+
+// SpaceWarp depth: the depth of the hole's centre along each ray, so the
+// runtime reprojects the whole thing as one solid object.
+static const char* DEPTH_VS = R"(#version 320 es
+layout(location = 0) in vec3 position;
+uniform mat4 uMVP;
+out vec3 vLocal;
+void main() {
+  vLocal = position;
+  gl_Position = uMVP * vec4(position, 1.0);
+})";
+static const char* DEPTH_FS = R"(#version 320 es
+precision highp float;
+uniform mat4 uMVP;
+uniform vec3 uCamLocal;
+in vec3 vLocal;
+out vec4 o;
+void main() {
+  vec3 rd = normalize(vLocal - uCamLocal);
+  vec3 p = uCamLocal + rd * max(dot(-uCamLocal, rd), 0.0);
+  vec4 c = uMVP * vec4(p, 1.0);
+  gl_FragDepth = clamp(c.z / c.w * 0.5 + 0.5, 0.0, 1.0);
+  o = vec4(0.0);
+})";
+
+// Camera-facing glow (the web's 'halo' sprite), additive.
+static const char* HALO_VS = R"(#version 320 es
+layout(location = 0) in vec3 position;
+uniform mat4 uVP;
+uniform vec3 uCentre, uRight, uUp;
+out vec2 vUv;
+void main() {
+  vUv = position.xy;
+  vec3 p = uCentre + uRight * position.x + uUp * position.y;
+  gl_Position = uVP * vec4(p, 1.0);
+})";
+static const char* HALO_FS = R"(#version 320 es
+precision highp float;
+in vec2 vUv;
+uniform vec3 uTint;
+uniform float uOpacity;
+out vec4 o;
+vec3 s2l(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }
+vec3 l2s(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }
+void main() {
+  float d = length(vUv);
+  // The web's canvas radial gradient (textures.js glowTexture).
+  vec4 a = vec4(1.0, 240.0 / 255.0, 200.0 / 255.0, 1.0);
+  vec4 b = vec4(1.0, 200.0 / 255.0, 110.0 / 255.0, 0.65);
+  vec4 c = vec4(1.0, 140.0 / 255.0, 40.0 / 255.0, 0.18);
+  vec4 e = vec4(1.0, 100.0 / 255.0, 0.0, 0.0);
+  vec4 g = d < 0.18 ? mix(a, b, d / 0.18) : d < 0.4 ? mix(b, c, (d - 0.18) / 0.22) : mix(c, e, clamp((d - 0.4) / 0.6, 0.0, 1.0));
+  vec3 disp = l2s(s2l(g.rgb) * uTint) * g.a * uOpacity;
+  o = vec4(s2l(disp), 0.0);
+})";
+
+// Flat coloured geometry: the stats panel and controller markers.
+static const char* FLAT_VS = R"(#version 320 es
+layout(location = 0) in vec3 position;
+layout(location = 1) in vec4 color;
+uniform mat4 uMVP;
+out vec4 vColor;
+void main() {
+  vColor = color;
+  gl_Position = uMVP * vec4(position, 1.0);
+})";
+static const char* FLAT_FS = R"(#version 320 es
+precision mediump float;
+in vec4 vColor;
+out vec4 o;
+void main() { o = vec4(vColor.rgb * vColor.a, vColor.a); })";
+
+// ---------------------------------------------------------------- app state
+struct Swapchain {
+  XrSwapchain handle = XR_NULL_HANDLE;
+  int32_t width = 0, height = 0;
+  std::vector<XrSwapchainImageOpenGLESKHR> images;
+};
+
+struct App {
+  android_app* android = nullptr;
+
+  // EGL
+  EGLDisplay display = EGL_NO_DISPLAY;
+  EGLConfig config = nullptr;
+  EGLContext context = EGL_NO_CONTEXT;
+  EGLSurface surface = EGL_NO_SURFACE;
+
+  // OpenXR
+  XrInstance instance = XR_NULL_HANDLE;
+  XrSystemId system = XR_NULL_SYSTEM_ID;
+  XrSession session = XR_NULL_HANDLE;
+  XrSpace local = XR_NULL_HANDLE, view = XR_NULL_HANDLE;
+  XrSessionState state = XR_SESSION_STATE_UNKNOWN;
+  bool running = false, exitRequested = false;
+  std::vector<std::string> extensions;
+  bool hasExt(const char* n) const { for (auto& e : extensions) if (e == n) return true; return false; }
+
+  bool extPassthrough = false, extSpaceWarp = false, extPerf = false, extRefresh = false, extFoveation = false;
+
+  Swapchain color[2], motion[2], depth[2];
+  XrViewConfigurationView viewConfig[2]{{XR_TYPE_VIEW_CONFIGURATION_VIEW}, {XR_TYPE_VIEW_CONFIGURATION_VIEW}};
+  uint32_t mvWidth = 0, mvHeight = 0;
+  int64_t colorFormat = 0;
+
+  // Extension entry points
+  PFN_xrCreatePassthroughFB xrCreatePassthroughFB = nullptr;
+  PFN_xrPassthroughStartFB xrPassthroughStartFB = nullptr;
+  PFN_xrPassthroughPauseFB xrPassthroughPauseFB = nullptr;
+  PFN_xrCreatePassthroughLayerFB xrCreatePassthroughLayerFB = nullptr;
+  PFN_xrPassthroughLayerResumeFB xrPassthroughLayerResumeFB = nullptr;
+  PFN_xrPassthroughLayerPauseFB xrPassthroughLayerPauseFB = nullptr;
+  PFN_xrPerfSettingsSetPerformanceLevelEXT xrPerfSettingsSetPerformanceLevelEXT = nullptr;
+  PFN_xrEnumerateDisplayRefreshRatesFB xrEnumerateDisplayRefreshRatesFB = nullptr;
+  PFN_xrRequestDisplayRefreshRateFB xrRequestDisplayRefreshRateFB = nullptr;
+  PFN_xrGetDisplayRefreshRateFB xrGetDisplayRefreshRateFB = nullptr;
+  PFN_xrCreateFoveationProfileFB xrCreateFoveationProfileFB = nullptr;
+  PFN_xrDestroyFoveationProfileFB xrDestroyFoveationProfileFB = nullptr;
+  PFN_xrUpdateSwapchainFB xrUpdateSwapchainFB = nullptr;
+
+  XrPassthroughFB passthrough = XR_NULL_HANDLE;
+  XrPassthroughLayerFB ptLayer = XR_NULL_HANDLE;
+  XrFoveationProfileFB foveHigh = XR_NULL_HANDLE, foveNone = XR_NULL_HANDLE;
+  std::vector<float> refreshRates;
+  int refreshIndex = 0;
+
+  // Input
+  XrActionSet actionSet = XR_NULL_HANDLE;
+  XrAction aTrigger = XR_NULL_HANDLE, aGrip = XR_NULL_HANDLE, aStick = XR_NULL_HANDLE, aStickClick = XR_NULL_HANDLE;
+  XrAction aA = XR_NULL_HANDLE, aB = XR_NULL_HANDLE, aX = XR_NULL_HANDLE, aY = XR_NULL_HANDLE, aAim = XR_NULL_HANDLE;
+  XrPath hand[2] = {XR_NULL_PATH, XR_NULL_PATH};
+  XrSpace aimSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
+
+  // Toggles
+  bool spaceWarp = true, high = false, ptOn = true, foveation = true, hud = true;
+
+  // Scene placement
+  bool placed = false;
+  M4 objectPose = M4::identity();  // rigid: where the scene root sits in LOCAL space
+  float userScale = 1.0f;
+  bool grabbing = false;
+  M4 grabOffset = M4::identity();
+  bool aimValid[2] = {false, false};
+  M4 aimPose[2] = {M4::identity(), M4::identity()};
+  float prevTrigger[2] = {0, 0};
+
+  // GL resources
+  GLuint progVolume[2] = {0, 0}, progDepth = 0, progHalo = 0, progFlat = 0;
+  GLuint sphereVao = 0, sphereVbo = 0, sphereIbo = 0, quadVao = 0, quadVbo = 0;
+  GLsizei sphereCount = 0;
+  GLuint flatVao = 0, flatVbo = 0, flatIbo = 0;
+  GLuint fbo = 0;
+  GLuint timerQueries[4] = {0, 0, 0, 0};
+  bool timerOk = false;
+  int timerFrame = 0;
+  PFNGLGETQUERYOBJECTUI64VEXTPROC getQueryUi64 = nullptr;
+  double gpuMs = 0;
+
+  // Stats
+  double t0 = 0, fpsWindowStart = 0, lastFrame = 0;
+  int fpsFrames = 0;
+  double fps = 0;
+  double animTime = 0;
+};
+
+// ---------------------------------------------------------------- EGL
+static bool initEgl(App& app) {
+  app.display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+  eglInitialize(app.display, nullptr, nullptr);
+  const EGLint attribs[] = {EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+                            EGL_DEPTH_SIZE, 0, EGL_STENCIL_SIZE, 0, EGL_SAMPLES, 0,
+                            EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR, EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_NONE};
+  EGLint n = 0;
+  if (!eglChooseConfig(app.display, attribs, &app.config, 1, &n) || n == 0) { LOGE("no EGL config"); return false; }
+  const EGLint ctxAttribs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+  app.context = eglCreateContext(app.display, app.config, EGL_NO_CONTEXT, ctxAttribs);
+  if (app.context == EGL_NO_CONTEXT) { LOGE("eglCreateContext failed"); return false; }
+  const EGLint pb[] = {EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE};
+  app.surface = eglCreatePbufferSurface(app.display, app.config, pb);
+  if (!eglMakeCurrent(app.display, app.surface, app.surface, app.context)) { LOGE("eglMakeCurrent failed"); return false; }
+  LOG("GL %s / %s", glGetString(GL_RENDERER), glGetString(GL_VERSION));
+  return true;
+}
+
+// ---------------------------------------------------------------- OpenXR setup
+template <typename T>
+static void getProc(XrInstance inst, const char* name, T& fn) {
+  xrGetInstanceProcAddr(inst, name, (PFN_xrVoidFunction*)&fn);
+}
+
+static bool initInstance(App& app) {
+  PFN_xrInitializeLoaderKHR initLoader = nullptr;
+  xrGetInstanceProcAddr(XR_NULL_HANDLE, "xrInitializeLoaderKHR", (PFN_xrVoidFunction*)&initLoader);
+  if (initLoader) {
+    XrLoaderInitInfoAndroidKHR li{XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR};
+    li.applicationVM = app.android->activity->vm;
+    li.applicationContext = app.android->activity->clazz;
+    initLoader((XrLoaderInitInfoBaseHeaderKHR*)&li);
+  }
+
+  uint32_t n = 0;
+  xrEnumerateInstanceExtensionProperties(nullptr, 0, &n, nullptr);
+  std::vector<XrExtensionProperties> props(n, {XR_TYPE_EXTENSION_PROPERTIES});
+  xrEnumerateInstanceExtensionProperties(nullptr, n, &n, props.data());
+  for (auto& p : props) app.extensions.push_back(p.extensionName);
+
+  const char* wanted[] = {
+      XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME, XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME,
+      XR_FB_PASSTHROUGH_EXTENSION_NAME, XR_FB_SPACE_WARP_EXTENSION_NAME, XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME,
+      XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME, XR_FB_SWAPCHAIN_UPDATE_STATE_EXTENSION_NAME,
+      XR_FB_FOVEATION_EXTENSION_NAME, XR_FB_FOVEATION_CONFIGURATION_EXTENSION_NAME,
+  };
+  std::vector<const char*> enable;
+  for (const char* w : wanted) {
+    if (app.hasExt(w)) enable.push_back(w);
+    else LOG("extension not available: %s", w);
+  }
+  app.extPassthrough = app.hasExt(XR_FB_PASSTHROUGH_EXTENSION_NAME);
+  app.extSpaceWarp = app.hasExt(XR_FB_SPACE_WARP_EXTENSION_NAME);
+  app.extPerf = app.hasExt(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME);
+  app.extRefresh = app.hasExt(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
+  app.extFoveation = app.hasExt(XR_FB_FOVEATION_EXTENSION_NAME) && app.hasExt(XR_FB_FOVEATION_CONFIGURATION_EXTENSION_NAME) &&
+                     app.hasExt(XR_FB_SWAPCHAIN_UPDATE_STATE_EXTENSION_NAME);
+
+  XrInstanceCreateInfoAndroidKHR android{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
+  android.applicationVM = app.android->activity->vm;
+  android.applicationActivity = app.android->activity->clazz;
+  XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};
+  ci.next = &android;
+  strcpy(ci.applicationInfo.applicationName, "Astro XR");
+  ci.applicationInfo.applicationVersion = 1;
+  strcpy(ci.applicationInfo.engineName, "astro");
+  ci.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 34);
+  ci.enabledExtensionCount = (uint32_t)enable.size();
+  ci.enabledExtensionNames = enable.data();
+  if (!XR(xrCreateInstance(&ci, &app.instance))) return false;
+
+  XrSystemGetInfo sgi{XR_TYPE_SYSTEM_GET_INFO};
+  sgi.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
+  if (!XR(xrGetSystem(app.instance, &sgi, &app.system))) return false;
+
+  XrInstance in = app.instance;
+  if (app.extPassthrough) {
+    getProc(in, "xrCreatePassthroughFB", app.xrCreatePassthroughFB);
+    getProc(in, "xrPassthroughStartFB", app.xrPassthroughStartFB);
+    getProc(in, "xrPassthroughPauseFB", app.xrPassthroughPauseFB);
+    getProc(in, "xrCreatePassthroughLayerFB", app.xrCreatePassthroughLayerFB);
+    getProc(in, "xrPassthroughLayerResumeFB", app.xrPassthroughLayerResumeFB);
+    getProc(in, "xrPassthroughLayerPauseFB", app.xrPassthroughLayerPauseFB);
+  }
+  if (app.extPerf) getProc(in, "xrPerfSettingsSetPerformanceLevelEXT", app.xrPerfSettingsSetPerformanceLevelEXT);
+  if (app.extRefresh) {
+    getProc(in, "xrEnumerateDisplayRefreshRatesFB", app.xrEnumerateDisplayRefreshRatesFB);
+    getProc(in, "xrRequestDisplayRefreshRateFB", app.xrRequestDisplayRefreshRateFB);
+    getProc(in, "xrGetDisplayRefreshRateFB", app.xrGetDisplayRefreshRateFB);
+  }
+  if (app.extFoveation) {
+    getProc(in, "xrCreateFoveationProfileFB", app.xrCreateFoveationProfileFB);
+    getProc(in, "xrDestroyFoveationProfileFB", app.xrDestroyFoveationProfileFB);
+    getProc(in, "xrUpdateSwapchainFB", app.xrUpdateSwapchainFB);
+  }
+
+  // SpaceWarp needs its recommended motion-vector size.
+  XrSystemSpaceWarpPropertiesFB sw{XR_TYPE_SYSTEM_SPACE_WARP_PROPERTIES_FB};
+  XrSystemProperties sp{XR_TYPE_SYSTEM_PROPERTIES};
+  if (app.extSpaceWarp) sp.next = &sw;
+  xrGetSystemProperties(app.instance, app.system, &sp);
+  LOG("system: %s", sp.systemName);
+  if (app.extSpaceWarp) {
+    app.mvWidth = sw.recommendedMotionVectorImageRectWidth;
+    app.mvHeight = sw.recommendedMotionVectorImageRectHeight;
+    if (!app.mvWidth || !app.mvHeight) app.extSpaceWarp = false;
+    LOG("SpaceWarp motion vectors %ux%u", app.mvWidth, app.mvHeight);
+  }
+  if (!app.extSpaceWarp) app.spaceWarp = false;
+  if (!app.extPassthrough) app.ptOn = false;
+  if (!app.extFoveation) app.foveation = false;
+  return true;
+}
+
+static XrAction makeAction(App& app, const char* name, XrActionType type, bool bothHands) {
+  XrActionCreateInfo ai{XR_TYPE_ACTION_CREATE_INFO};
+  ai.actionType = type;
+  strcpy(ai.actionName, name);
+  strcpy(ai.localizedActionName, name);
+  if (bothHands) {
+    ai.countSubactionPaths = 2;
+    ai.subactionPaths = app.hand;
+  }
+  XrAction a = XR_NULL_HANDLE;
+  XR(xrCreateAction(app.actionSet, &ai, &a));
+  return a;
+}
+
+static XrPath path(App& app, const char* s) {
+  XrPath p = XR_NULL_PATH;
+  xrStringToPath(app.instance, s, &p);
+  return p;
+}
+
+static void initInput(App& app) {
+  XrActionSetCreateInfo si{XR_TYPE_ACTION_SET_CREATE_INFO};
+  strcpy(si.actionSetName, "astro");
+  strcpy(si.localizedActionSetName, "Astro");
+  XR(xrCreateActionSet(app.instance, &si, &app.actionSet));
+  app.hand[0] = path(app, "/user/hand/left");
+  app.hand[1] = path(app, "/user/hand/right");
+
+  app.aTrigger = makeAction(app, "trigger", XR_ACTION_TYPE_FLOAT_INPUT, true);
+  app.aGrip = makeAction(app, "grip", XR_ACTION_TYPE_FLOAT_INPUT, true);
+  app.aStick = makeAction(app, "stick", XR_ACTION_TYPE_VECTOR2F_INPUT, true);
+  app.aStickClick = makeAction(app, "stick_click", XR_ACTION_TYPE_BOOLEAN_INPUT, true);
+  app.aA = makeAction(app, "button_a", XR_ACTION_TYPE_BOOLEAN_INPUT, false);
+  app.aB = makeAction(app, "button_b", XR_ACTION_TYPE_BOOLEAN_INPUT, false);
+  app.aX = makeAction(app, "button_x", XR_ACTION_TYPE_BOOLEAN_INPUT, false);
+  app.aY = makeAction(app, "button_y", XR_ACTION_TYPE_BOOLEAN_INPUT, false);
+  app.aAim = makeAction(app, "aim", XR_ACTION_TYPE_POSE_INPUT, true);
+
+  std::vector<XrActionSuggestedBinding> b = {
+      {app.aTrigger, path(app, "/user/hand/left/input/trigger/value")},
+      {app.aTrigger, path(app, "/user/hand/right/input/trigger/value")},
+      {app.aGrip, path(app, "/user/hand/left/input/squeeze/value")},
+      {app.aGrip, path(app, "/user/hand/right/input/squeeze/value")},
+      {app.aStick, path(app, "/user/hand/left/input/thumbstick")},
+      {app.aStick, path(app, "/user/hand/right/input/thumbstick")},
+      {app.aStickClick, path(app, "/user/hand/left/input/thumbstick/click")},
+      {app.aStickClick, path(app, "/user/hand/right/input/thumbstick/click")},
+      {app.aA, path(app, "/user/hand/right/input/a/click")},
+      {app.aB, path(app, "/user/hand/right/input/b/click")},
+      {app.aX, path(app, "/user/hand/left/input/x/click")},
+      {app.aY, path(app, "/user/hand/left/input/y/click")},
+      {app.aAim, path(app, "/user/hand/left/input/aim/pose")},
+      {app.aAim, path(app, "/user/hand/right/input/aim/pose")},
+  };
+  XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+  sb.interactionProfile = path(app, "/interaction_profiles/oculus/touch_controller");
+  sb.countSuggestedBindings = (uint32_t)b.size();
+  sb.suggestedBindings = b.data();
+  XR(xrSuggestInteractionProfileBindings(app.instance, &sb));
+}
+
+static bool createSwapchain(App& app, Swapchain& sc, int64_t format, uint32_t w, uint32_t h, XrSwapchainUsageFlags usage,
+                            const void* next) {
+  XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+  ci.next = next;
+  ci.usageFlags = usage;
+  ci.format = format;
+  ci.sampleCount = 1;
+  ci.width = w;
+  ci.height = h;
+  ci.faceCount = 1;
+  ci.arraySize = 1;
+  ci.mipCount = 1;
+  if (!XR(xrCreateSwapchain(app.session, &ci, &sc.handle))) return false;
+  sc.width = (int32_t)w;
+  sc.height = (int32_t)h;
+  uint32_t n = 0;
+  xrEnumerateSwapchainImages(sc.handle, 0, &n, nullptr);
+  sc.images.assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR});
+  xrEnumerateSwapchainImages(sc.handle, n, &n, (XrSwapchainImageBaseHeader*)sc.images.data());
+  return true;
+}
+
+static void applyFoveation(App& app) {
+  if (!app.extFoveation) return;
+  for (int e = 0; e < 2; e++) {
+    XrSwapchainStateFoveationFB st{XR_TYPE_SWAPCHAIN_STATE_FOVEATION_FB};
+    st.profile = app.foveation ? app.foveHigh : app.foveNone;
+    app.xrUpdateSwapchainFB(app.color[e].handle, (XrSwapchainStateBaseHeaderFB*)&st);
+  }
+}
+
+static void applyPassthrough(App& app) {
+  if (!app.ptLayer) return;
+  if (app.ptOn) app.xrPassthroughLayerResumeFB(app.ptLayer);
+  else app.xrPassthroughLayerPauseFB(app.ptLayer);
+}
+
+static void requestRefresh(App& app) {
+  if (app.refreshRates.empty()) return;
+  XR(app.xrRequestDisplayRefreshRateFB(app.session, app.refreshRates[app.refreshIndex]));
+}
+
+static bool initSession(App& app) {
+  PFN_xrGetOpenGLESGraphicsRequirementsKHR getReq = nullptr;
+  getProc(app.instance, "xrGetOpenGLESGraphicsRequirementsKHR", getReq);
+  XrGraphicsRequirementsOpenGLESKHR req{XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR};
+  if (getReq) getReq(app.instance, app.system, &req);
+
+  XrGraphicsBindingOpenGLESAndroidKHR gb{XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR};
+  gb.display = app.display;
+  gb.config = app.config;
+  gb.context = app.context;
+  XrSessionCreateInfo ci{XR_TYPE_SESSION_CREATE_INFO};
+  ci.next = &gb;
+  ci.systemId = app.system;
+  if (!XR(xrCreateSession(app.instance, &ci, &app.session))) return false;
+
+  XrReferenceSpaceCreateInfo rs{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
+  rs.poseInReferenceSpace.orientation.w = 1;
+  rs.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
+  XR(xrCreateReferenceSpace(app.session, &rs, &app.local));
+  rs.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
+  XR(xrCreateReferenceSpace(app.session, &rs, &app.view));
+
+  // Views and swapchains
+  uint32_t nv = 2;
+  XR(xrEnumerateViewConfigurationViews(app.instance, app.system, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 2, &nv,
+                                       app.viewConfig));
+  uint32_t nf = 0;
+  xrEnumerateSwapchainFormats(app.session, 0, &nf, nullptr);
+  std::vector<int64_t> formats(nf);
+  xrEnumerateSwapchainFormats(app.session, nf, &nf, formats.data());
+  app.colorFormat = GL_RGBA8;
+  for (int64_t f : formats)
+    if (f == GL_SRGB8_ALPHA8) app.colorFormat = f;
+  LOG("eye %ux%u, colour format 0x%x", app.viewConfig[0].recommendedImageRectWidth,
+      app.viewConfig[0].recommendedImageRectHeight, (unsigned)app.colorFormat);
+
+  XrSwapchainCreateInfoFoveationFB fov{XR_TYPE_SWAPCHAIN_CREATE_INFO_FOVEATION_FB};
+  for (int e = 0; e < 2; e++) {
+    createSwapchain(app, app.color[e], app.colorFormat, app.viewConfig[e].recommendedImageRectWidth,
+                    app.viewConfig[e].recommendedImageRectHeight,
+                    XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT,
+                    app.extFoveation ? &fov : nullptr);
+    if (app.extSpaceWarp) {
+      createSwapchain(app, app.motion[e], GL_RGBA16F, app.mvWidth, app.mvHeight, XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT,
+                      nullptr);
+      createSwapchain(app, app.depth[e], GL_DEPTH_COMPONENT24, app.mvWidth, app.mvHeight,
+                      XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, nullptr);
+    }
+  }
+
+  if (app.extFoveation) {
+    XrFoveationLevelProfileCreateInfoFB lvl{XR_TYPE_FOVEATION_LEVEL_PROFILE_CREATE_INFO_FB};
+    lvl.level = XR_FOVEATION_LEVEL_HIGH_FB;
+    lvl.verticalOffset = 0;
+    lvl.dynamic = XR_FOVEATION_DYNAMIC_DISABLED_FB;
+    XrFoveationProfileCreateInfoFB pci{XR_TYPE_FOVEATION_PROFILE_CREATE_INFO_FB};
+    pci.next = &lvl;
+    XR(app.xrCreateFoveationProfileFB(app.session, &pci, &app.foveHigh));
+    lvl.level = XR_FOVEATION_LEVEL_NONE_FB;
+    XR(app.xrCreateFoveationProfileFB(app.session, &pci, &app.foveNone));
+    applyFoveation(app);
+  }
+
+  if (app.extPassthrough) {
+    XrPassthroughCreateInfoFB pci{XR_TYPE_PASSTHROUGH_CREATE_INFO_FB};
+    pci.flags = XR_PASSTHROUGH_IS_RUNNING_AT_CREATION_BIT_FB;
+    if (XR(app.xrCreatePassthroughFB(app.session, &pci, &app.passthrough))) {
+      XrPassthroughLayerCreateInfoFB lci{XR_TYPE_PASSTHROUGH_LAYER_CREATE_INFO_FB};
+      lci.passthrough = app.passthrough;
+      lci.purpose = XR_PASSTHROUGH_LAYER_PURPOSE_RECONSTRUCTION_FB;
+      lci.flags = XR_PASSTHROUGH_IS_RUNNING_AT_CREATION_BIT_FB;
+      if (!XR(app.xrCreatePassthroughLayerFB(app.session, &lci, &app.ptLayer))) app.ptLayer = XR_NULL_HANDLE;
+    }
+    if (!app.ptLayer) app.ptOn = false;
+  }
+
+  if (app.extRefresh) {
+    uint32_t n = 0;
+    app.xrEnumerateDisplayRefreshRatesFB(app.session, 0, &n, nullptr);
+    app.refreshRates.resize(n);
+    app.xrEnumerateDisplayRefreshRatesFB(app.session, n, &n, app.refreshRates.data());
+    // Start at 72 Hz: with SpaceWarp the ray tracer only has to hit 36.
+    app.refreshIndex = 0;
+    for (uint32_t i = 0; i < n; i++)
+      if (app.refreshRates[i] > 71.5f && app.refreshRates[i] < 72.5f) app.refreshIndex = (int)i;
+  }
+
+  // Action spaces
+  XrSessionActionSetsAttachInfo at{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
+  at.countActionSets = 1;
+  at.actionSets = &app.actionSet;
+  XR(xrAttachSessionActionSets(app.session, &at));
+  for (int h = 0; h < 2; h++) {
+    XrActionSpaceCreateInfo as{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+    as.action = app.aAim;
+    as.subactionPath = app.hand[h];
+    as.poseInActionSpace.orientation.w = 1;
+    XR(xrCreateActionSpace(app.session, &as, &app.aimSpace[h]));
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- GL scene setup
+static void initGl(App& app) {
+  std::string fsStd = readAsset(app.android->activity->assetManager, "shaders/blackhole_standard.frag.glsl");
+  std::string fsHigh = readAsset(app.android->activity->assetManager, "shaders/blackhole_high.frag.glsl");
+  app.progVolume[0] = link(VOLUME_VS, wrapWebFragment(fsStd), "blackhole standard");
+  app.progVolume[1] = link(VOLUME_VS, wrapWebFragment(fsHigh), "blackhole high");
+  app.progDepth = link(DEPTH_VS, DEPTH_FS, "depth");
+  app.progHalo = link(HALO_VS, HALO_FS, "halo");
+  app.progFlat = link(FLAT_VS, FLAT_FS, "flat");
+
+  // Sphere: three.js SphereGeometry(R_BOUND, 48, 32) - same vertices and winding.
+  const int ws = 48, hs = 32;
+  std::vector<float> v;
+  std::vector<uint16_t> idx;
+  for (int iy = 0; iy <= hs; iy++) {
+    float vv = (float)iy / hs;
+    for (int ix = 0; ix <= ws; ix++) {
+      float u = (float)ix / ws;
+      float phi = u * 2 * (float)M_PI, theta = vv * (float)M_PI;
+      v.push_back(-R_BOUND * cosf(phi) * sinf(theta));
+      v.push_back(R_BOUND * cosf(theta));
+      v.push_back(R_BOUND * sinf(phi) * sinf(theta));
+    }
+  }
+  auto at = [&](int iy, int ix) { return (uint16_t)(iy * (ws + 1) + ix); };
+  for (int iy = 0; iy < hs; iy++)
+    for (int ix = 0; ix < ws; ix++) {
+      uint16_t a = at(iy, ix + 1), b = at(iy, ix), c = at(iy + 1, ix), d = at(iy + 1, ix + 1);
+      if (iy != 0) { idx.push_back(a); idx.push_back(b); idx.push_back(d); }
+      if (iy != hs - 1) { idx.push_back(b); idx.push_back(c); idx.push_back(d); }
+    }
+  app.sphereCount = (GLsizei)idx.size();
+  glGenVertexArrays(1, &app.sphereVao);
+  glBindVertexArray(app.sphereVao);
+  glGenBuffers(1, &app.sphereVbo);
+  glBindBuffer(GL_ARRAY_BUFFER, app.sphereVbo);
+  glBufferData(GL_ARRAY_BUFFER, v.size() * 4, v.data(), GL_STATIC_DRAW);
+  glGenBuffers(1, &app.sphereIbo);
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, app.sphereIbo);
+  glBufferData(GL_ELEMENT_ARRAY_BUFFER, idx.size() * 2, idx.data(), GL_STATIC_DRAW);
+  glEnableVertexAttribArray(0);
+  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 12, nullptr);
+
+  const float quad[] = {-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0};
+  glGenVertexArrays(1, &app.quadVao);
+  glBindVertexArray(app.quadVao);
+  glGenBuffers(1, &app.quadVbo);
+  glBindBuffer(GL_ARRAY_BUFFER, app.quadVbo);
+  glBufferData(GL_ARRAY_BUFFER, sizeof quad, quad, GL_STATIC_DRAW);
+  glEnableVertexAttribArray(0);
+  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 12, nullptr);
+
+  // Flat geometry: x, y, z + RGBA8 colour (stb_easy_font's vertex layout), drawn as quads.
+  const int maxQuads = 4096;
+  std::vector<uint16_t> qi;
+  for (int q = 0; q < maxQuads; q++) {
+    uint16_t b = (uint16_t)(q * 4);
+    uint16_t t[6] = {b, (uint16_t)(b + 1), (uint16_t)(b + 2), b, (uint16_t)(b + 2), (uint16_t)(b + 3)};
+    qi.insert(qi.end(), t, t + 6);
+  }
+  glGenVertexArrays(1, &app.flatVao);
+  glBindVertexArray(app.flatVao);
+  glGenBuffers(1, &app.flatVbo);
+  glBindBuffer(GL_ARRAY_BUFFER, app.flatVbo);
+  glBufferData(GL_ARRAY_BUFFER, maxQuads * 4 * 16, nullptr, GL_DYNAMIC_DRAW);
+  glGenBuffers(1, &app.flatIbo);
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, app.flatIbo);
+  glBufferData(GL_ELEMENT_ARRAY_BUFFER, qi.size() * 2, qi.data(), GL_STATIC_DRAW);
+  glEnableVertexAttribArray(0);
+  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 16, nullptr);
+  glEnableVertexAttribArray(1);
+  glVertexAttribPointer(1, 4, GL_UNSIGNED_BYTE, GL_TRUE, 16, (void*)12);
+  glBindVertexArray(0);
+
+  glGenFramebuffers(1, &app.fbo);
+
+  // GPU timing, where the driver has it.
+  const char* ext = (const char*)glGetString(GL_EXTENSIONS);
+  if (ext && strstr(ext, "GL_EXT_disjoint_timer_query")) {
+    app.getQueryUi64 = (PFNGLGETQUERYOBJECTUI64VEXTPROC)eglGetProcAddress("glGetQueryObjectui64vEXT");
+    if (app.getQueryUi64) {
+      glGenQueries(4, app.timerQueries);
+      app.timerOk = true;
+    }
+  }
+}
+
+// ---------------------------------------------------------------- input
+static bool pressed(App& app, XrAction a, XrPath sub = XR_NULL_PATH) {
+  XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
+  gi.action = a;
+  gi.subactionPath = sub;
+  XrActionStateBoolean s{XR_TYPE_ACTION_STATE_BOOLEAN};
+  xrGetActionStateBoolean(app.session, &gi, &s);
+  return s.isActive && s.changedSinceLastSync && s.currentState;
+}
+
+static float value(App& app, XrAction a, XrPath sub) {
+  XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
+  gi.action = a;
+  gi.subactionPath = sub;
+  XrActionStateFloat s{XR_TYPE_ACTION_STATE_FLOAT};
+  xrGetActionStateFloat(app.session, &gi, &s);
+  return s.isActive ? s.currentState : 0.0f;
+}
+
+static XrVector2f stick(App& app, XrPath sub) {
+  XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
+  gi.action = app.aStick;
+  gi.subactionPath = sub;
+  XrActionStateVector2f s{XR_TYPE_ACTION_STATE_VECTOR2F};
+  xrGetActionStateVector2f(app.session, &gi, &s);
+  return s.isActive ? s.currentState : XrVector2f{0, 0};
+}
+
+// Place the scene like the web app's recenter(): in front of you, facing you,
+// a little below eye level.
+static void recenter(App& app, const M4& head) {
+  V3 eye(head.m[12], head.m[13], head.m[14]);
+  V3 fwd(-head.m[8], 0, -head.m[10]);
+  if (length(fwd) < 1e-3f) fwd = V3(0, 0, -1);
+  fwd = normalize(fwd);
+  float r = R_OUT * S * XR_SCALE;
+  V3 pos = eye + fwd * (0.45f + r * 0.9f);
+  pos.y = eye.y - 0.12f;
+  app.objectPose = translate(pos) * rotY(atan2f(-fwd.x, -fwd.z));
+  app.userScale = 1.0f;
+  app.placed = true;
+}
+
+static void handleInput(App& app, XrTime time, const M4& head, float dt) {
+  XrActiveActionSet active{app.actionSet, XR_NULL_PATH};
+  XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
+  sync.countActiveActionSets = 1;
+  sync.activeActionSets = &active;
+  xrSyncActions(app.session, &sync);
+
+  for (int h = 0; h < 2; h++) {
+    XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+    xrLocateSpace(app.aimSpace[h], app.local, time, &loc);
+    app.aimValid[h] = (loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) &&
+                      (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT);
+    if (app.aimValid[h]) app.aimPose[h] = fromPose(loc.pose);
+  }
+
+  // Triggers act as buttons (edge on crossing 0.6).
+  for (int h = 0; h < 2; h++) {
+    float t = value(app, app.aTrigger, app.hand[h]);
+    bool edge = t > 0.6f && app.prevTrigger[h] <= 0.6f;
+    app.prevTrigger[h] = t;
+    if (!edge) continue;
+    if (h == 1 && app.extSpaceWarp) app.spaceWarp = !app.spaceWarp;
+    if (h == 0 && app.extFoveation) { app.foveation = !app.foveation; applyFoveation(app); }
+  }
+  if (pressed(app, app.aA)) app.high = !app.high;
+  if (pressed(app, app.aB) && app.ptLayer) { app.ptOn = !app.ptOn; applyPassthrough(app); }
+  if (pressed(app, app.aX)) recenter(app, head);
+  if (pressed(app, app.aY)) app.hud = !app.hud;
+  if (pressed(app, app.aStickClick, app.hand[0]) && !app.refreshRates.empty()) {
+    app.refreshIndex = (app.refreshIndex + 1) % (int)app.refreshRates.size();
+    requestRefresh(app);
+  }
+
+  // Grab with the right grip: the scene follows the controller rigidly.
+  float grip = value(app, app.aGrip, app.hand[1]);
+  if (app.aimValid[1]) {
+    if (!app.grabbing && grip > 0.6f) {
+      app.grabbing = true;
+      app.grabOffset = rigidInverse(app.aimPose[1]) * app.objectPose;
+    } else if (app.grabbing && grip < 0.4f) {
+      app.grabbing = false;
+    }
+    if (app.grabbing) app.objectPose = app.aimPose[1] * app.grabOffset;
+  }
+
+  // Scale with the right stick.
+  XrVector2f s = stick(app, app.hand[1]);
+  if (fabsf(s.y) > 0.15f) {
+    app.userScale *= expf(s.y * dt * 1.2f);
+    app.userScale = fminf(fmaxf(app.userScale, 0.25f), 8.0f);
+  }
+}
+
+// ---------------------------------------------------------------- drawing
+struct Eye {
+  M4 view, proj, vp;
+  V3 pos;
+};
+
+static M4 modelMatrix(const App& app) {
+  // root (pose + scale) -> tilt (Rx 0.04, Rz -0.06) -> volume (scale S)
+  return app.objectPose * scale(XR_SCALE * app.userScale) * rotX(0.04f) * rotZ(-0.06f) * scale(S);
+}
+
+static void drawVolume(App& app, const Eye& eye, const M4& model, float t) {
+  GLuint p = app.progVolume[app.high ? 1 : 0];
+  glUseProgram(p);
+  M4 mvp = eye.vp * model;
+  V3 camLocal = inverse(model).point(eye.pos);
+  glUniformMatrix4fv(glGetUniformLocation(p, "uMVP"), 1, GL_FALSE, mvp.m);
+  glUniform3f(glGetUniformLocation(p, "uCamLocal"), camLocal.x, camLocal.y, camLocal.z);
+  glUniform1f(glGetUniformLocation(p, "uT"), t);
+  glUniform1f(glGetUniformLocation(p, "uSky"), 0.0f);
+  glUniform3f(glGetUniformLocation(p, "uHot"), 1.0f, 0.96f, 0.9f);
+  glUniform3f(glGetUniformLocation(p, "uWarm"), 1.0f, 0.72f, 0.4f);
+  glUniform3f(glGetUniformLocation(p, "uCool"), 0.8f, 0.36f, 0.12f);
+  glUniform1f(glGetUniformLocation(p, "uBright"), 1.9f);
+  glUniform1f(glGetUniformLocation(p, "uLinearize"), app.colorFormat == GL_SRGB8_ALPHA8 ? 1.0f : 0.0f);
+  const float id3[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+  glUniformMatrix3fv(glGetUniformLocation(p, "uDirToSky"), 1, GL_FALSE, id3);
+  glUniform1i(glGetUniformLocation(p, "uSkyMap"), 0);
+
+  glEnable(GL_CULL_FACE);
+  glCullFace(GL_FRONT);  // BackSide
+  glEnable(GL_BLEND);
+  glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+  glBindVertexArray(app.sphereVao);
+  glDrawElements(GL_TRIANGLES, app.sphereCount, GL_UNSIGNED_SHORT, nullptr);
+}
+
+static void drawHalo(App& app, const Eye& eye, const M4& head) {
+  glUseProgram(app.progHalo);
+  float half = R_OUT * S * 2.4f * 0.5f * XR_SCALE * app.userScale;
+  V3 c(app.objectPose.m[12], app.objectPose.m[13], app.objectPose.m[14]);
+  V3 right = V3(head.m[0], head.m[1], head.m[2]) * half;
+  V3 up = V3(head.m[4], head.m[5], head.m[6]) * half;
+  glUniformMatrix4fv(glGetUniformLocation(app.progHalo, "uVP"), 1, GL_FALSE, eye.vp.m);
+  glUniform3f(glGetUniformLocation(app.progHalo, "uCentre"), c.x, c.y, c.z);
+  glUniform3f(glGetUniformLocation(app.progHalo, "uRight"), right.x, right.y, right.z);
+  glUniform3f(glGetUniformLocation(app.progHalo, "uUp"), up.x, up.y, up.z);
+  // 0xffa060 in linear terms
+  glUniform3f(glGetUniformLocation(app.progHalo, "uTint"), 1.0f, 0.3515f, 0.1170f);
+  glUniform1f(glGetUniformLocation(app.progHalo, "uOpacity"), 0.18f);
+  glDisable(GL_CULL_FACE);
+  glEnable(GL_BLEND);
+  glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE);
+  glBindVertexArray(app.quadVao);
+  glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+struct FlatVertex {
+  float x, y, z;
+  uint8_t r, g, b, a;
+};
+
+static void addQuad(std::vector<FlatVertex>& out, const M4& m, float x0, float y0, float x1, float y1, uint8_t r,
+                    uint8_t g, uint8_t b, uint8_t a) {
+  V3 p[4] = {m.point({x0, y0, 0}), m.point({x1, y0, 0}), m.point({x1, y1, 0}), m.point({x0, y1, 0})};
+  for (auto& q : p) out.push_back({q.x, q.y, q.z, r, g, b, a});
+}
+
+static void buildOverlay(App& app, std::vector<FlatVertex>& out) {
+  out.clear();
+  // Controller markers: a small diamond at each aim pose.
+  for (int h = 0; h < 2; h++) {
+    if (!app.aimValid[h]) continue;
+    M4 m = app.aimPose[h] * rotZ(0.785f);
+    addQuad(out, m, -0.006f, -0.006f, 0.006f, 0.006f, 140, 190, 255, 200);
+    M4 m2 = app.aimPose[h] * rotY(1.5708f) * rotZ(0.785f);
+    addQuad(out, m2, -0.006f, -0.006f, 0.006f, 0.006f, 140, 190, 255, 200);
+  }
+  if (!app.hud || !app.aimValid[0]) return;
+
+  char rr[32] = "n/a";
+  if (!app.refreshRates.empty()) {
+    float hz = app.refreshRates[app.refreshIndex];
+    if (app.xrGetDisplayRefreshRateFB) app.xrGetDisplayRefreshRateFB(app.session, &hz);
+    snprintf(rr, sizeof rr, "%.0f Hz", hz);
+  }
+  char gpu[32] = "n/a";
+  if (app.timerOk) snprintf(gpu, sizeof gpu, "%.1f ms", app.gpuMs);
+  char text[1024];
+  snprintf(text, sizeof text,
+           "ASTRO XR native - stage 1\n"
+           "App fps   %.1f\n"
+           "GPU       %s\n"
+           "Display   %s   [L stick click]\n"
+           "SpaceWarp %s   [R trigger]\n"
+           "Quality   %s   [A]\n"
+           "Passthru  %s   [B]\n"
+           "Foveation %s   [L trigger]\n"
+           "Recenter [X]  Hide [Y]\n"
+           "Grab: R grip  Scale: R stick",
+           app.fps, gpu, rr, app.extSpaceWarp ? (app.spaceWarp ? "ON" : "off") : "n/a", app.high ? "HIGH" : "standard",
+           app.ptLayer ? (app.ptOn ? "ON" : "off") : "n/a", app.extFoveation ? (app.foveation ? "HIGH" : "off") : "n/a");
+
+  // Panel above the left controller, tilted towards your eyes.
+  const float unit = 0.0011f;  // metres per stb_easy_font unit
+  M4 panel = app.aimPose[0] * translate({-0.07f, 0.05f, 0.0f}) * rotX(-0.6f);
+  int w = stb_easy_font_width(text), h = stb_easy_font_height(text);
+  // Panel space: x right, y up. stb's y runs down, so flip it.
+  M4 textM = panel * scale(unit) * rotX((float)M_PI);  // flips y (and z)
+  addQuad(out, panel, -4 * unit, 4 * unit, (w + 4) * unit, -(h + 4) * unit, 8, 10, 18, 200);
+
+  static char buf[60000];
+  int quads = stb_easy_font_print(0, 0, text, nullptr, buf, sizeof buf);
+  const float* q = (const float*)buf;
+  for (int i = 0; i < quads * 4; i++) {
+    const float* v = (const float*)(buf + i * 16);
+    V3 p = textM.point({v[0], v[1], -0.5f});
+    out.push_back({p.x, p.y, p.z, 255, 236, 200, 255});
+  }
+  (void)q;
+}
+
+static void drawOverlay(App& app, const Eye& eye, const std::vector<FlatVertex>& verts) {
+  if (verts.empty()) return;
+  glUseProgram(app.progFlat);
+  glUniformMatrix4fv(glGetUniformLocation(app.progFlat, "uMVP"), 1, GL_FALSE, eye.vp.m);
+  glDisable(GL_CULL_FACE);
+  glEnable(GL_BLEND);
+  glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+  glBindVertexArray(app.flatVao);
+  glBindBuffer(GL_ARRAY_BUFFER, app.flatVbo);
+  size_t n = verts.size() > 4096 * 4 ? 4096 * 4 : verts.size();
+  glBufferSubData(GL_ARRAY_BUFFER, 0, n * sizeof(FlatVertex), verts.data());
+  glDrawElements(GL_TRIANGLES, (GLsizei)(n / 4 * 6), GL_UNSIGNED_SHORT, nullptr);
+}
+
+static void drawDepth(App& app, const Eye& eye, const M4& model) {
+  glUseProgram(app.progDepth);
+  M4 mvp = eye.vp * model;
+  V3 camLocal = inverse(model).point(eye.pos);
+  glUniformMatrix4fv(glGetUniformLocation(app.progDepth, "uMVP"), 1, GL_FALSE, mvp.m);
+  glUniform3f(glGetUniformLocation(app.progDepth, "uCamLocal"), camLocal.x, camLocal.y, camLocal.z);
+  glEnable(GL_CULL_FACE);
+  glCullFace(GL_FRONT);
+  glDisable(GL_BLEND);
+  glBindVertexArray(app.sphereVao);
+  glDrawElements(GL_TRIANGLES, app.sphereCount, GL_UNSIGNED_SHORT, nullptr);
+}
+
+static uint32_t acquire(Swapchain& sc) {
+  uint32_t i = 0;
+  XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+  xrAcquireSwapchainImage(sc.handle, &ai, &i);
+  XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+  wi.timeout = XR_INFINITE_DURATION;
+  xrWaitSwapchainImage(sc.handle, &wi);
+  return i;
+}
+
+static void release(Swapchain& sc) {
+  XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+  xrReleaseSwapchainImage(sc.handle, &ri);
+}
+
+static void renderFrame(App& app) {
+  XrFrameWaitInfo fwi{XR_TYPE_FRAME_WAIT_INFO};
+  XrFrameState fs{XR_TYPE_FRAME_STATE};
+  if (!XR(xrWaitFrame(app.session, &fwi, &fs))) return;
+  XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
+  xrBeginFrame(app.session, &fbi);
+
+  double now = nowSeconds();
+  float dt = app.lastFrame > 0 ? (float)fmin(now - app.lastFrame, 0.1) : 0.0f;
+  app.lastFrame = now;
+  app.animTime += dt;
+  app.fpsFrames++;
+  if (now - app.fpsWindowStart >= 1.0) {
+    app.fps = app.fpsFrames / (now - app.fpsWindowStart);
+    app.fpsFrames = 0;
+    app.fpsWindowStart = now;
+  }
+
+  XrSpaceLocation headLoc{XR_TYPE_SPACE_LOCATION};
+  xrLocateSpace(app.view, app.local, fs.predictedDisplayTime, &headLoc);
+  M4 head = fromPose(headLoc.pose);
+  bool headValid = headLoc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT;
+  if (!app.placed && headValid) recenter(app, head);
+  handleInput(app, fs.predictedDisplayTime, head, dt);
+
+  std::vector<XrCompositionLayerBaseHeader*> layers;
+  XrCompositionLayerPassthroughFB ptLayer{XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB};
+  XrCompositionLayerProjection proj{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+  XrCompositionLayerProjectionView pv[2]{{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
+                                         {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
+  XrCompositionLayerSpaceWarpInfoFB swi[2]{{XR_TYPE_COMPOSITION_LAYER_SPACE_WARP_INFO_FB},
+                                           {XR_TYPE_COMPOSITION_LAYER_SPACE_WARP_INFO_FB}};
+
+  if (fs.shouldRender) {
+    XrViewLocateInfo vli{XR_TYPE_VIEW_LOCATE_INFO};
+    vli.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+    vli.displayTime = fs.predictedDisplayTime;
+    vli.space = app.local;
+    XrViewState vs{XR_TYPE_VIEW_STATE};
+    XrView views[2]{{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
+    uint32_t nv = 0;
+    xrLocateViews(app.session, &vli, &vs, 2, &nv, views);
+
+    M4 model = modelMatrix(app);
+    static std::vector<FlatVertex> overlay;
+    buildOverlay(app, overlay);
+
+    // GPU timer around both eyes.
+    int qi = app.timerFrame % 4;
+    if (app.timerOk) {
+      if (app.timerFrame >= 4) {
+        GLuint avail = 0;
+        glGetQueryObjectuiv(app.timerQueries[qi], GL_QUERY_RESULT_AVAILABLE, &avail);
+        if (avail) {
+          GLuint64 ns = 0;
+          app.getQueryUi64(app.timerQueries[qi], GL_QUERY_RESULT, &ns);
+          app.gpuMs = app.gpuMs * 0.9 + (ns / 1e6) * 0.1;
+        }
+      }
+      glBeginQuery(GL_TIME_ELAPSED_EXT, app.timerQueries[qi]);
+    }
+
+    for (int e = 0; e < 2; e++) {
+      Eye eye;
+      M4 eyePose = fromPose(views[e].pose);
+      eye.view = rigidInverse(eyePose);
+      eye.proj = projection(views[e].fov, NEAR_Z, FAR_Z);
+      eye.vp = eye.proj * eye.view;
+      eye.pos = V3(eyePose.m[12], eyePose.m[13], eyePose.m[14]);
+
+      Swapchain& sc = app.color[e];
+      uint32_t img = acquire(sc);
+      glBindFramebuffer(GL_FRAMEBUFFER, app.fbo);
+      glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sc.images[img].image, 0);
+      glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
+      glViewport(0, 0, sc.width, sc.height);
+      glDisable(GL_DEPTH_TEST);
+      glDepthMask(GL_FALSE);
+      glClearColor(0, 0, 0, app.ptOn ? 0.0f : 1.0f);
+      glClear(GL_COLOR_BUFFER_BIT);
+      drawHalo(app, eye, head);
+      drawVolume(app, eye, model, (float)app.animTime);
+      drawOverlay(app, eye, overlay);
+      GLenum inv = GL_DEPTH_ATTACHMENT;
+      glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &inv);
+      release(sc);
+
+      pv[e].pose = views[e].pose;
+      pv[e].fov = views[e].fov;
+      pv[e].subImage.swapchain = sc.handle;
+      pv[e].subImage.imageRect = {{0, 0}, {sc.width, sc.height}};
+
+      if (app.spaceWarp) {
+        // Motion vectors: the hole does not move in the room, so they are zero.
+        Swapchain& mv = app.motion[e];
+        Swapchain& dp = app.depth[e];
+        uint32_t mi = acquire(mv), di = acquire(dp);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, mv.images[mi].image, 0);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, dp.images[di].image, 0);
+        glViewport(0, 0, mv.width, mv.height);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glClearColor(0, 0, 0, 0);
+        glDepthMask(GL_TRUE);
+        glClearDepthf(1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LESS);
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        drawDepth(app, eye, model);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        release(mv);
+        release(dp);
+
+        swi[e].motionVectorSubImage.swapchain = mv.handle;
+        swi[e].motionVectorSubImage.imageRect = {{0, 0}, {mv.width, mv.height}};
+        swi[e].depthSubImage.swapchain = dp.handle;
+        swi[e].depthSubImage.imageRect = {{0, 0}, {dp.width, dp.height}};
+        swi[e].appSpaceDeltaPose.orientation.w = 1;
+        swi[e].minDepth = 0.0f;
+        swi[e].maxDepth = 1.0f;
+        swi[e].nearZ = NEAR_Z;
+        swi[e].farZ = FAR_Z;
+        pv[e].next = &swi[e];
+      }
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (app.timerOk) {
+      glEndQuery(GL_TIME_ELAPSED_EXT);
+      app.timerFrame++;
+    }
+
+    if (app.ptOn && app.ptLayer) {
+      ptLayer.layerHandle = app.ptLayer;
+      layers.push_back((XrCompositionLayerBaseHeader*)&ptLayer);
+    }
+    proj.space = app.local;
+    proj.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+    proj.viewCount = 2;
+    proj.views = pv;
+    layers.push_back((XrCompositionLayerBaseHeader*)&proj);
+  }
+
+  XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
+  fei.displayTime = fs.predictedDisplayTime;
+  fei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+  fei.layerCount = (uint32_t)layers.size();
+  fei.layers = layers.data();
+  xrEndFrame(app.session, &fei);
+}
+
+// ---------------------------------------------------------------- events / lifecycle
+static void pollEvents(App& app) {
+  XrEventDataBuffer ev{XR_TYPE_EVENT_DATA_BUFFER};
+  while (xrPollEvent(app.instance, &ev) == XR_SUCCESS) {
+    switch (ev.type) {
+      case XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED: {
+        auto* sc = (XrEventDataSessionStateChanged*)&ev;
+        app.state = sc->state;
+        LOG("session state %d", (int)app.state);
+        if (app.state == XR_SESSION_STATE_READY) {
+          XrSessionBeginInfo bi{XR_TYPE_SESSION_BEGIN_INFO};
+          bi.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+          if (XR(xrBeginSession(app.session, &bi))) {
+            app.running = true;
+            if (app.xrPerfSettingsSetPerformanceLevelEXT) {
+              app.xrPerfSettingsSetPerformanceLevelEXT(app.session, XR_PERF_SETTINGS_DOMAIN_CPU_EXT,
+                                                       XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT);
+              app.xrPerfSettingsSetPerformanceLevelEXT(app.session, XR_PERF_SETTINGS_DOMAIN_GPU_EXT,
+                                                       XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT);
+            }
+            requestRefresh(app);
+            applyPassthrough(app);
+          }
+        } else if (app.state == XR_SESSION_STATE_STOPPING) {
+          xrEndSession(app.session);
+          app.running = false;
+        } else if (app.state == XR_SESSION_STATE_EXITING || app.state == XR_SESSION_STATE_LOSS_PENDING) {
+          app.exitRequested = true;
+        }
+        break;
+      }
+      case XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING:
+        app.exitRequested = true;
+        break;
+      default:
+        break;
+    }
+    ev = {XR_TYPE_EVENT_DATA_BUFFER};
+  }
+}
+
+static void onCmd(android_app* a, int32_t cmd) {
+  if (cmd == APP_CMD_DESTROY) ((App*)a->userData)->exitRequested = true;
+}
+
+void android_main(android_app* android) {
+  App app;
+  app.android = android;
+  android->userData = &app;
+  android->onAppCmd = onCmd;
+  app.t0 = app.fpsWindowStart = nowSeconds();
+
+  JNIEnv* env = nullptr;
+  android->activity->vm->AttachCurrentThread(&env, nullptr);
+
+  bool ok = initEgl(app) && initInstance(app);
+  if (ok) {
+    initInput(app);
+    ok = initSession(app);
+  }
+  if (ok) initGl(app);
+  if (!ok) LOGE("startup failed");
+
+  while (!android->destroyRequested) {
+    int events = 0;
+    android_poll_source* source = nullptr;
+    // Block while the session is idle, spin while it runs.
+    int timeout = (!ok || (!app.running && !app.exitRequested)) ? 100 : 0;
+    while (ALooper_pollOnce(timeout, nullptr, &events, (void**)&source) >= 0) {
+      if (source) source->process(android, source);
+      if (android->destroyRequested) break;
+      timeout = 0;
+    }
+    if (!ok) continue;
+    if (app.exitRequested) {
+      ANativeActivity_finish(android->activity);
+      app.exitRequested = false;
+      ok = false;
+      continue;
+    }
+    pollEvents(app);
+    if (app.running) renderFrame(app);
+  }
+
+  if (app.session) xrDestroySession(app.session);
+  if (app.instance) xrDestroyInstance(app.instance);
+  if (app.display != EGL_NO_DISPLAY) {
+    eglMakeCurrent(app.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    if (app.surface != EGL_NO_SURFACE) eglDestroySurface(app.display, app.surface);
+    if (app.context != EGL_NO_CONTEXT) eglDestroyContext(app.display, app.context);
+    eglTerminate(app.display);
+  }
+  android->activity->vm->DetachCurrentThread();
+}
