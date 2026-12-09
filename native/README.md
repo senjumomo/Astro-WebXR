@@ -32,17 +32,18 @@ The first launch asks no permissions. The black hole appears about a metre in fr
 
 | Input | Action |
 |---|---|
-| Right trigger | SpaceWarp on / off |
-| A | Quality: Standard (Quest) / High (the PC VR ray tracer) |
+| Right trigger | SpaceWarp on / off (off by default) |
+| A | Quality: Standard (Quest) / High (the PC VR ray tracer, 4 rays per pixel) |
 | B | Passthrough on / off |
-| Left trigger | Fixed foveation on / off |
-| Left stick click | Cycle display refresh rate |
+| Left trigger | Foveation: off / low / medium / high (low by default) |
+| Left stick click | Resolution: 1.0× / 1.25× / 1.5× of the headset's recommended size (1.25× by default, like the web build) |
+| Left grip | Cycle display refresh rate |
 | X | Recenter |
 | Y | Show / hide the stats panel (above the left controller) |
 | Right grip | Grab and move |
 | Right stick up/down | Scale |
 
-The stats panel shows app fps, GPU ms per frame (both eyes), refresh rate and the toggles.
+The stats panel shows app fps, GPU ms per frame (both eyes), refresh rate, eye-buffer size and the toggles.
 With SpaceWarp on, app fps reads about half the refresh rate: that's expected.
 
 ## Build

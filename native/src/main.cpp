@@ -6,9 +6,9 @@
 //
 // Controls (Touch controllers):
 //   Right trigger   SpaceWarp on/off        A  quality Standard/High
-//   Left trigger    foveation on/off        B  passthrough on/off
-//   Left stick click  refresh rate          X  recenter      Y  stats panel
-//   Right grip      grab and move           Right stick up/down  scale
+//   Left trigger    foveation level         B  passthrough on/off
+//   Left stick click  resolution scale      Left grip  refresh rate
+//   X  recenter     Y  stats panel          Right grip  grab   Right stick  scale
 
 #include <android/asset_manager.h>
 #include <android/log.h>
@@ -108,9 +108,53 @@ static std::string readAsset(AAssetManager* am, const char* path) {
 // for GLSL ES 3.20 and keep their output bytes identical to the browser: their
 // colour is display-encoded, so it is linearised here and the sRGB swapchain
 // encodes it straight back.
-static std::string wrapWebFragment(std::string src) {
+static const char* MOTION_MAIN = R"(
+uniform mat4 uMVP;
+uniform float uDt;
+// SpaceWarp: per pixel, where the ray first meets the disk (after lensing) and
+// where that bit of gas was one frame ago - the disk turns at the shader's own
+// Keplerian rate. The shadow and lensed far side get the hole's centre depth.
+void main() {
+  astro_hitA = -1.0;
+  vec3 ro = vCam;
+  vec3 rd = normalize(vLocal - ro);
+  vec4 t = trace(ro, rd);
+  if (t.a < 0.0) discard;
+  vec3 p = astro_hitA > 0.0 ? astro_hitP : ro + rd * max(dot(-ro, rd), 0.0);
+  vec4 c = uMVP * vec4(p, 1.0);
+  vec3 ndc = c.xyz / c.w;
+  vec3 mv = vec3(0.0);
+  if (astro_hitA > 0.0) {
+    float r = length(p.xz);
+    float a = 2.2 * pow(r, -1.5) * uDt;
+    float phi = atan(p.z, p.x) - a;
+    vec4 pc = uMVP * vec4(r * cos(phi), p.y, r * sin(phi), 1.0);
+    mv = ndc - pc.xyz / pc.w;
+  }
+  gl_FragDepth = clamp(ndc.z * 0.5 + 0.5, 0.0, 1.0);
+  astro_FragColor = vec4(mv, 0.0);
+}
+)";
+
+static std::string wrapWebFragment(std::string src, bool motion = false) {
   size_t at = src.find("void main()");
   if (at != std::string::npos) src.replace(at, 11, "void astro_main()");
+  if (motion) {
+    const char* hit = "vec4 dc = diskColour(q, normalize(v));";
+    size_t h = src.find(hit);
+    if (h != std::string::npos)
+      src.insert(h + strlen(hit), " if (astro_hitA < 0.0 && dc.a > 0.05) { astro_hitP = q; astro_hitA = 1.0; }");
+    std::string head =
+        "#version 320 es\n"
+        "precision highp float;\n"
+        "precision highp int;\n"
+        "#define varying in\n"
+        "#define texture2D texture\n"
+        "layout(location = 0) out vec4 astro_FragColor;\n"
+        "#define gl_FragColor astro_FragColor\n"
+        "vec3 astro_hitP; float astro_hitA;\n";
+    return head + src + MOTION_MAIN;
+  }
   std::string head =
       "#version 320 es\n"
       "precision highp float;\n"
@@ -143,30 +187,6 @@ void main() {
   vLocal = position;
   vCam = uCamLocal;
   gl_Position = uMVP * vec4(position, 1.0);
-})";
-
-// SpaceWarp depth: the depth of the hole's centre along each ray, so the
-// runtime reprojects the whole thing as one solid object.
-static const char* DEPTH_VS = R"(#version 320 es
-layout(location = 0) in vec3 position;
-uniform mat4 uMVP;
-out vec3 vLocal;
-void main() {
-  vLocal = position;
-  gl_Position = uMVP * vec4(position, 1.0);
-})";
-static const char* DEPTH_FS = R"(#version 320 es
-precision highp float;
-uniform mat4 uMVP;
-uniform vec3 uCamLocal;
-in vec3 vLocal;
-out vec4 o;
-void main() {
-  vec3 rd = normalize(vLocal - uCamLocal);
-  vec3 p = uCamLocal + rd * max(dot(-uCamLocal, rd), 0.0);
-  vec4 c = uMVP * vec4(p, 1.0);
-  gl_FragDepth = clamp(c.z / c.w * 0.5 + 0.5, 0.0, 1.0);
-  o = vec4(0.0);
 })";
 
 // Camera-facing glow (the web's 'halo' sprite), additive.
@@ -266,7 +286,7 @@ struct App {
 
   XrPassthroughFB passthrough = XR_NULL_HANDLE;
   XrPassthroughLayerFB ptLayer = XR_NULL_HANDLE;
-  XrFoveationProfileFB foveHigh = XR_NULL_HANDLE, foveNone = XR_NULL_HANDLE;
+  XrFoveationProfileFB fove[4] = {XR_NULL_HANDLE, XR_NULL_HANDLE, XR_NULL_HANDLE, XR_NULL_HANDLE};
   std::vector<float> refreshRates;
   int refreshIndex = 0;
 
@@ -278,7 +298,12 @@ struct App {
   XrSpace aimSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 
   // Toggles
-  bool spaceWarp = true, high = false, ptOn = true, foveation = true, hud = true;
+  // Defaults chosen for looks: SpaceWarp is opt-in.
+  bool spaceWarp = false, high = false, ptOn = true, hud = true;
+  int foveLevel = 1;  // 0 off, 1 low, 2 medium, 3 high
+  int scaleIndex = 1;
+  bool pendingResize = false;
+  double lastDt = 1.0 / 72.0;
 
   // Scene placement
   bool placed = false;
@@ -288,10 +313,10 @@ struct App {
   M4 grabOffset = M4::identity();
   bool aimValid[2] = {false, false};
   M4 aimPose[2] = {M4::identity(), M4::identity()};
-  float prevTrigger[2] = {0, 0};
+  float prevTrigger[2] = {0, 0}, prevGrip[2] = {0, 0};
 
   // GL resources
-  GLuint progVolume[2] = {0, 0}, progDepth = 0, progHalo = 0, progFlat = 0;
+  GLuint progVolume[2] = {0, 0}, progMotion = 0, progHalo = 0, progFlat = 0;
   GLuint sphereVao = 0, sphereVbo = 0, sphereIbo = 0, quadVao = 0, quadVbo = 0;
   GLsizei sphereCount = 0;
   GLuint flatVao = 0, flatVbo = 0, flatIbo = 0;
@@ -420,7 +445,7 @@ static bool initInstance(App& app) {
   }
   if (!app.extSpaceWarp) app.spaceWarp = false;
   if (!app.extPassthrough) app.ptOn = false;
-  if (!app.extFoveation) app.foveation = false;
+  if (!app.extFoveation) app.foveLevel = 0;
   return true;
 }
 
@@ -507,11 +532,14 @@ static bool createSwapchain(App& app, Swapchain& sc, int64_t format, uint32_t w,
   return true;
 }
 
+static const float SCALES[] = {1.0f, 1.25f, 1.5f};
+static const char* FOVE_NAMES[] = {"off", "low", "medium", "high"};
+
 static void applyFoveation(App& app) {
   if (!app.extFoveation) return;
   for (int e = 0; e < 2; e++) {
     XrSwapchainStateFoveationFB st{XR_TYPE_SWAPCHAIN_STATE_FOVEATION_FB};
-    st.profile = app.foveation ? app.foveHigh : app.foveNone;
+    st.profile = app.fove[app.foveLevel];
     app.xrUpdateSwapchainFB(app.color[e].handle, (XrSwapchainStateBaseHeaderFB*)&st);
   }
 }
@@ -525,6 +553,26 @@ static void applyPassthrough(App& app) {
 static void requestRefresh(App& app) {
   if (app.refreshRates.empty()) return;
   XR(app.xrRequestDisplayRefreshRateFB(app.session, app.refreshRates[app.refreshIndex]));
+}
+
+// Eye buffers at the chosen multiple of the runtime's recommended size
+// (the web build renders at 1.25x).
+static void createColorSwapchains(App& app) {
+  XrSwapchainCreateInfoFoveationFB fov{XR_TYPE_SWAPCHAIN_CREATE_INFO_FOVEATION_FB};
+  for (int e = 0; e < 2; e++) {
+    if (app.color[e].handle) xrDestroySwapchain(app.color[e].handle);
+    app.color[e] = Swapchain();
+    const XrViewConfigurationView& vc = app.viewConfig[e];
+    float k = SCALES[app.scaleIndex];
+    uint32_t w = (uint32_t)(vc.recommendedImageRectWidth * k + 0.5f), h = (uint32_t)(vc.recommendedImageRectHeight * k + 0.5f);
+    if (w > vc.maxImageRectWidth) w = vc.maxImageRectWidth;
+    if (h > vc.maxImageRectHeight) h = vc.maxImageRectHeight;
+    createSwapchain(app, app.color[e], app.colorFormat, w, h,
+                    XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT,
+                    app.extFoveation ? &fov : nullptr);
+    LOG("eye buffer %ux%u (%.2fx)", w, h, k);
+  }
+  if (app.fove[0]) applyFoveation(app);
 }
 
 static bool initSession(App& app) {
@@ -563,12 +611,8 @@ static bool initSession(App& app) {
   LOG("eye %ux%u, colour format 0x%x", app.viewConfig[0].recommendedImageRectWidth,
       app.viewConfig[0].recommendedImageRectHeight, (unsigned)app.colorFormat);
 
-  XrSwapchainCreateInfoFoveationFB fov{XR_TYPE_SWAPCHAIN_CREATE_INFO_FOVEATION_FB};
+  createColorSwapchains(app);
   for (int e = 0; e < 2; e++) {
-    createSwapchain(app, app.color[e], app.colorFormat, app.viewConfig[e].recommendedImageRectWidth,
-                    app.viewConfig[e].recommendedImageRectHeight,
-                    XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT,
-                    app.extFoveation ? &fov : nullptr);
     if (app.extSpaceWarp) {
       createSwapchain(app, app.motion[e], GL_RGBA16F, app.mvWidth, app.mvHeight, XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT,
                       nullptr);
@@ -579,14 +623,16 @@ static bool initSession(App& app) {
 
   if (app.extFoveation) {
     XrFoveationLevelProfileCreateInfoFB lvl{XR_TYPE_FOVEATION_LEVEL_PROFILE_CREATE_INFO_FB};
-    lvl.level = XR_FOVEATION_LEVEL_HIGH_FB;
-    lvl.verticalOffset = 0;
-    lvl.dynamic = XR_FOVEATION_DYNAMIC_DISABLED_FB;
-    XrFoveationProfileCreateInfoFB pci{XR_TYPE_FOVEATION_PROFILE_CREATE_INFO_FB};
-    pci.next = &lvl;
-    XR(app.xrCreateFoveationProfileFB(app.session, &pci, &app.foveHigh));
-    lvl.level = XR_FOVEATION_LEVEL_NONE_FB;
-    XR(app.xrCreateFoveationProfileFB(app.session, &pci, &app.foveNone));
+    const XrFoveationLevelFB levels[4] = {XR_FOVEATION_LEVEL_NONE_FB, XR_FOVEATION_LEVEL_LOW_FB,
+                                          XR_FOVEATION_LEVEL_MEDIUM_FB, XR_FOVEATION_LEVEL_HIGH_FB};
+    for (int i = 0; i < 4; i++) {
+      lvl.level = levels[i];
+      lvl.verticalOffset = 0;
+      lvl.dynamic = XR_FOVEATION_DYNAMIC_DISABLED_FB;
+      XrFoveationProfileCreateInfoFB pci{XR_TYPE_FOVEATION_PROFILE_CREATE_INFO_FB};
+      pci.next = &lvl;
+      XR(app.xrCreateFoveationProfileFB(app.session, &pci, &app.fove[i]));
+    }
     applyFoveation(app);
   }
 
@@ -635,7 +681,7 @@ static void initGl(App& app) {
   std::string fsHigh = readAsset(app.android->activity->assetManager, "shaders/blackhole_high.frag.glsl");
   app.progVolume[0] = link(VOLUME_VS, wrapWebFragment(fsStd), "blackhole standard");
   app.progVolume[1] = link(VOLUME_VS, wrapWebFragment(fsHigh), "blackhole high");
-  app.progDepth = link(DEPTH_VS, DEPTH_FS, "depth");
+  app.progMotion = link(VOLUME_VS, wrapWebFragment(fsStd, true), "spacewarp motion");
   app.progHalo = link(HALO_VS, HALO_FS, "halo");
   app.progFlat = link(FLAT_VS, FLAT_FS, "flat");
 
@@ -781,16 +827,22 @@ static void handleInput(App& app, XrTime time, const M4& head, float dt) {
     app.prevTrigger[h] = t;
     if (!edge) continue;
     if (h == 1 && app.extSpaceWarp) app.spaceWarp = !app.spaceWarp;
-    if (h == 0 && app.extFoveation) { app.foveation = !app.foveation; applyFoveation(app); }
+    if (h == 0 && app.extFoveation) { app.foveLevel = (app.foveLevel + 1) % 4; applyFoveation(app); }
   }
   if (pressed(app, app.aA)) app.high = !app.high;
   if (pressed(app, app.aB) && app.ptLayer) { app.ptOn = !app.ptOn; applyPassthrough(app); }
   if (pressed(app, app.aX)) recenter(app, head);
   if (pressed(app, app.aY)) app.hud = !app.hud;
-  if (pressed(app, app.aStickClick, app.hand[0]) && !app.refreshRates.empty()) {
+  if (pressed(app, app.aStickClick, app.hand[0])) {
+    app.scaleIndex = (app.scaleIndex + 1) % 3;
+    app.pendingResize = true;  // swapchains are rebuilt before the next frame
+  }
+  float lg = value(app, app.aGrip, app.hand[0]);
+  if (lg > 0.6f && app.prevGrip[0] <= 0.6f && !app.refreshRates.empty()) {
     app.refreshIndex = (app.refreshIndex + 1) % (int)app.refreshRates.size();
     requestRefresh(app);
   }
+  app.prevGrip[0] = lg;
 
   // Grab with the right grip: the scene follows the controller rigidly.
   float grip = value(app, app.aGrip, app.hand[1]);
@@ -823,8 +875,7 @@ static M4 modelMatrix(const App& app) {
   return app.objectPose * scale(XR_SCALE * app.userScale) * rotX(0.04f) * rotZ(-0.06f) * scale(S);
 }
 
-static void drawVolume(App& app, const Eye& eye, const M4& model, float t) {
-  GLuint p = app.progVolume[app.high ? 1 : 0];
+static void setVolumeUniforms(App& app, GLuint p, const Eye& eye, const M4& model, float t) {
   glUseProgram(p);
   M4 mvp = eye.vp * model;
   V3 camLocal = inverse(model).point(eye.pos);
@@ -840,7 +891,11 @@ static void drawVolume(App& app, const Eye& eye, const M4& model, float t) {
   const float id3[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
   glUniformMatrix3fv(glGetUniformLocation(p, "uDirToSky"), 1, GL_FALSE, id3);
   glUniform1i(glGetUniformLocation(p, "uSkyMap"), 0);
+  glUniform1f(glGetUniformLocation(p, "uDt"), (float)app.lastDt);
+}
 
+static void drawVolume(App& app, const Eye& eye, const M4& model, float t) {
+  setVolumeUniforms(app, app.progVolume[app.high ? 1 : 0], eye, model, t);
   glEnable(GL_CULL_FACE);
   glCullFace(GL_FRONT);  // BackSide
   glEnable(GL_BLEND);
@@ -905,15 +960,16 @@ static void buildOverlay(App& app, std::vector<FlatVertex>& out) {
            "ASTRO XR native - stage 1\n"
            "App fps   %.1f\n"
            "GPU       %s\n"
-           "Display   %s   [L stick click]\n"
+           "Display   %s   [L grip]\n"
+           "Res       %.2fx  %dx%d   [L stick click]\n"
            "SpaceWarp %s   [R trigger]\n"
            "Quality   %s   [A]\n"
            "Passthru  %s   [B]\n"
            "Foveation %s   [L trigger]\n"
            "Recenter [X]  Hide [Y]\n"
            "Grab: R grip  Scale: R stick",
-           app.fps, gpu, rr, app.extSpaceWarp ? (app.spaceWarp ? "ON" : "off") : "n/a", app.high ? "HIGH" : "standard",
-           app.ptLayer ? (app.ptOn ? "ON" : "off") : "n/a", app.extFoveation ? (app.foveation ? "HIGH" : "off") : "n/a");
+           app.fps, gpu, rr, SCALES[app.scaleIndex], app.color[0].width, app.color[0].height, app.extSpaceWarp ? (app.spaceWarp ? "ON" : "off") : "n/a", app.high ? "HIGH" : "standard",
+           app.ptLayer ? (app.ptOn ? "ON" : "off") : "n/a", app.extFoveation ? FOVE_NAMES[app.foveLevel] : "n/a");
 
   // Panel above the left controller, tilted towards your eyes.
   const float unit = 0.0011f;  // metres per stb_easy_font unit
@@ -948,12 +1004,8 @@ static void drawOverlay(App& app, const Eye& eye, const std::vector<FlatVertex>&
   glDrawElements(GL_TRIANGLES, (GLsizei)(n / 4 * 6), GL_UNSIGNED_SHORT, nullptr);
 }
 
-static void drawDepth(App& app, const Eye& eye, const M4& model) {
-  glUseProgram(app.progDepth);
-  M4 mvp = eye.vp * model;
-  V3 camLocal = inverse(model).point(eye.pos);
-  glUniformMatrix4fv(glGetUniformLocation(app.progDepth, "uMVP"), 1, GL_FALSE, mvp.m);
-  glUniform3f(glGetUniformLocation(app.progDepth, "uCamLocal"), camLocal.x, camLocal.y, camLocal.z);
+static void drawMotion(App& app, const Eye& eye, const M4& model, float t) {
+  setVolumeUniforms(app, app.progMotion, eye, model, t);
   glEnable(GL_CULL_FACE);
   glCullFace(GL_FRONT);
   glDisable(GL_BLEND);
@@ -977,16 +1029,24 @@ static void release(Swapchain& sc) {
 }
 
 static void renderFrame(App& app) {
+  if (app.pendingResize) {
+    app.pendingResize = false;
+    createColorSwapchains(app);
+  }
   XrFrameWaitInfo fwi{XR_TYPE_FRAME_WAIT_INFO};
   XrFrameState fs{XR_TYPE_FRAME_STATE};
   if (!XR(xrWaitFrame(app.session, &fwi, &fs))) return;
   XrFrameBeginInfo fbi{XR_TYPE_FRAME_BEGIN_INFO};
   xrBeginFrame(app.session, &fbi);
 
+  // Animate on the display clock (when each frame will actually be shown), not
+  // the CPU clock, so the disk turns evenly even if frames are submitted unevenly.
   double now = nowSeconds();
-  float dt = app.lastFrame > 0 ? (float)fmin(now - app.lastFrame, 0.1) : 0.0f;
-  app.lastFrame = now;
+  double shown = fs.predictedDisplayTime * 1e-9;
+  float dt = app.lastFrame > 0 ? (float)fmin(fmax(shown - app.lastFrame, 0.0), 0.1) : 0.0f;
+  app.lastFrame = shown;
   app.animTime += dt;
+  if (dt > 0) app.lastDt = dt;
   app.fpsFrames++;
   if (now - app.fpsWindowStart >= 1.0) {
     app.fps = app.fpsFrames / (now - app.fpsWindowStart);
@@ -1069,7 +1129,7 @@ static void renderFrame(App& app) {
       pv[e].subImage.imageRect = {{0, 0}, {sc.width, sc.height}};
 
       if (app.spaceWarp) {
-        // Motion vectors: the hole does not move in the room, so they are zero.
+        // Motion vectors for the turning disk, and depth, at the runtime's smaller size.
         Swapchain& mv = app.motion[e];
         Swapchain& dp = app.depth[e];
         uint32_t mi = acquire(mv), di = acquire(dp);
@@ -1083,9 +1143,7 @@ static void renderFrame(App& app) {
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LESS);
-        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-        drawDepth(app, eye, model);
-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        drawMotion(app, eye, model, (float)app.animTime);
         glDisable(GL_DEPTH_TEST);
         glDepthMask(GL_FALSE);
         release(mv);
