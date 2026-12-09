@@ -28,7 +28,21 @@ What native adds over the browser:
 
 The first launch asks no permissions. The black hole appears about a metre in front of you.
 
-## Controls
+## Hands (no controllers needed)
+
+Put the controllers down and the headset switches to hand tracking.
+
+| Gesture | Action |
+|---|---|
+| Pinch (thumb + index) and move | Move the black hole |
+| Pinch with both hands, pull apart / together | Scale (twisting turns it) |
+| Turn your left palm towards your face | Menu above your left hand |
+| Poke a menu button with your right index finger | SpaceWarp, quality, passthrough, foveation, resolution, refresh rate, recenter, stats |
+
+The menu also shows app fps, GPU ms and the eye-buffer size.
+Hand tracking must be on in the headset: Settings → Movement tracking → Hand and body tracking.
+
+## Controllers
 
 | Input | Action |
 |---|---|

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.astroxr.native"
-    android:versionCode="1"
-    android:versionName="0.1-stage1"
+    android:versionCode="3"
+    android:versionName="0.3-stage1-hands"
     android:installLocation="auto">
 
   <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="32" />
@@ -10,6 +10,8 @@
   <uses-feature android:glEsVersion="0x00030002" android:required="true" />
   <uses-feature android:name="android.hardware.vr.headtracking" android:required="true" android:version="1" />
   <uses-feature android:name="com.oculus.feature.PASSTHROUGH" android:required="true" />
+  <uses-feature android:name="oculus.software.handtracking" android:required="false" />
+  <uses-permission android:name="com.oculus.permission.HAND_TRACKING" />
 
   <uses-permission android:name="org.khronos.openxr.permission.OPENXR" />
   <uses-permission android:name="org.khronos.openxr.permission.OPENXR_SYSTEM" />
@@ -31,6 +33,8 @@
 
     <meta-data android:name="com.oculus.supportedDevices" android:value="quest3|quest3s|quest2|questpro" />
     <meta-data android:name="com.oculus.intent.category.VR" android:value="vr_only" />
+    <meta-data android:name="com.oculus.handtracking.frequency" android:value="HIGH" />
+    <meta-data android:name="com.oculus.handtracking.version" android:value="V2.0" />
 
     <activity
         android:name="android.app.NativeActivity"

@@ -9,6 +9,12 @@
 //   Left trigger    foveation level         B  passthrough on/off
 //   Left stick click  resolution scale      Left grip  refresh rate
 //   X  recenter     Y  stats panel          Right grip  grab   Right stick  scale
+//
+// Hands (no controllers):
+//   Pinch (thumb + index) with one hand and move it   move the black hole
+//   Pinch with both hands and pull apart / together   scale (and turn)
+//   Turn your left palm towards your face             menu above that hand;
+//                                                     poke buttons with your right index finger
 
 #include <android/asset_manager.h>
 #include <android/log.h>
@@ -298,6 +304,24 @@ struct App {
   XrSpace aimSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 
   // Toggles
+  // Hand tracking
+  bool extHands = false;
+  PFN_xrCreateHandTrackerEXT xrCreateHandTrackerEXT = nullptr;
+  PFN_xrLocateHandJointsEXT xrLocateHandJointsEXT = nullptr;
+  XrHandTrackerEXT tracker[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
+  XrHandJointLocationEXT joints[2][XR_HAND_JOINT_COUNT_EXT];
+  bool handActive[2] = {false, false}, pinching[2] = {false, false};
+  V3 pinchPt[2], indexTip[2];
+  int handGrab = 0;  // bit 0 left, bit 1 right
+  M4 handGrabPose0 = M4::identity();
+  V3 handP0, handMid0;
+  float handD0 = 0, handScale0 = 1, handYaw0 = 0;
+  bool menuVisible = false, pokeArmed = true;
+  int hoverButton = -1;
+  M4 menuPose = M4::identity();
+  V3 menuPos;
+  bool menuPosInit = false;
+
   // Defaults chosen for looks: SpaceWarp is opt-in.
   bool spaceWarp = false, high = false, ptOn = true, hud = true;
   int foveLevel = 1;  // 0 off, 1 low, 2 medium, 3 high
@@ -380,6 +404,7 @@ static bool initInstance(App& app) {
       XR_FB_PASSTHROUGH_EXTENSION_NAME, XR_FB_SPACE_WARP_EXTENSION_NAME, XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME,
       XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME, XR_FB_SWAPCHAIN_UPDATE_STATE_EXTENSION_NAME,
       XR_FB_FOVEATION_EXTENSION_NAME, XR_FB_FOVEATION_CONFIGURATION_EXTENSION_NAME,
+      XR_EXT_HAND_TRACKING_EXTENSION_NAME,
   };
   std::vector<const char*> enable;
   for (const char* w : wanted) {
@@ -390,6 +415,7 @@ static bool initInstance(App& app) {
   app.extSpaceWarp = app.hasExt(XR_FB_SPACE_WARP_EXTENSION_NAME);
   app.extPerf = app.hasExt(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME);
   app.extRefresh = app.hasExt(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
+  app.extHands = app.hasExt(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
   app.extFoveation = app.hasExt(XR_FB_FOVEATION_EXTENSION_NAME) && app.hasExt(XR_FB_FOVEATION_CONFIGURATION_EXTENSION_NAME) &&
                      app.hasExt(XR_FB_SWAPCHAIN_UPDATE_STATE_EXTENSION_NAME);
 
@@ -431,10 +457,17 @@ static bool initInstance(App& app) {
     getProc(in, "xrUpdateSwapchainFB", app.xrUpdateSwapchainFB);
   }
 
+  if (app.extHands) {
+    getProc(in, "xrCreateHandTrackerEXT", app.xrCreateHandTrackerEXT);
+    getProc(in, "xrLocateHandJointsEXT", app.xrLocateHandJointsEXT);
+  }
+
   // SpaceWarp needs its recommended motion-vector size.
   XrSystemSpaceWarpPropertiesFB sw{XR_TYPE_SYSTEM_SPACE_WARP_PROPERTIES_FB};
+  XrSystemHandTrackingPropertiesEXT ht{XR_TYPE_SYSTEM_HAND_TRACKING_PROPERTIES_EXT};
   XrSystemProperties sp{XR_TYPE_SYSTEM_PROPERTIES};
-  if (app.extSpaceWarp) sp.next = &sw;
+  if (app.extHands) sp.next = &ht;
+  if (app.extSpaceWarp) { sw.next = sp.next; sp.next = &sw; }
   xrGetSystemProperties(app.instance, app.system, &sp);
   LOG("system: %s", sp.systemName);
   if (app.extSpaceWarp) {
@@ -443,6 +476,8 @@ static bool initInstance(App& app) {
     if (!app.mvWidth || !app.mvHeight) app.extSpaceWarp = false;
     LOG("SpaceWarp motion vectors %ux%u", app.mvWidth, app.mvHeight);
   }
+  if (app.extHands && !ht.supportsHandTracking) app.extHands = false;
+  LOG("hand tracking: %s", app.extHands ? "yes" : "no");
   if (!app.extSpaceWarp) app.spaceWarp = false;
   if (!app.extPassthrough) app.ptOn = false;
   if (!app.extFoveation) app.foveLevel = 0;
@@ -660,6 +695,15 @@ static bool initSession(App& app) {
       if (app.refreshRates[i] > 71.5f && app.refreshRates[i] < 72.5f) app.refreshIndex = (int)i;
   }
 
+  if (app.extHands) {
+    for (int h = 0; h < 2; h++) {
+      XrHandTrackerCreateInfoEXT hc{XR_TYPE_HAND_TRACKER_CREATE_INFO_EXT};
+      hc.hand = h == 0 ? XR_HAND_LEFT_EXT : XR_HAND_RIGHT_EXT;
+      hc.handJointSet = XR_HAND_JOINT_SET_DEFAULT_EXT;
+      if (!XR(app.xrCreateHandTrackerEXT(app.session, &hc, &app.tracker[h]))) app.tracker[h] = XR_NULL_HANDLE;
+    }
+  }
+
   // Action spaces
   XrSessionActionSetsAttachInfo at{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
   at.countActionSets = 1;
@@ -805,6 +849,175 @@ static void recenter(App& app, const M4& head) {
   app.placed = true;
 }
 
+// ---------------------------------------------------------------- settings, shared by controllers and the hand menu
+enum Setting { SET_SPACEWARP, SET_QUALITY, SET_PASSTHROUGH, SET_FOVEATION, SET_RESOLUTION, SET_REFRESH, SET_RECENTER, SET_STATS, SET_COUNT };
+
+static void doSetting(App& app, int which, const M4& head) {
+  switch (which) {
+    case SET_SPACEWARP: if (app.extSpaceWarp) app.spaceWarp = !app.spaceWarp; break;
+    case SET_QUALITY: app.high = !app.high; break;
+    case SET_PASSTHROUGH: if (app.ptLayer) { app.ptOn = !app.ptOn; applyPassthrough(app); } break;
+    case SET_FOVEATION: if (app.extFoveation) { app.foveLevel = (app.foveLevel + 1) % 4; applyFoveation(app); } break;
+    case SET_RESOLUTION: app.scaleIndex = (app.scaleIndex + 1) % 3; app.pendingResize = true; break;
+    case SET_REFRESH:
+      if (!app.refreshRates.empty()) {
+        app.refreshIndex = (app.refreshIndex + 1) % (int)app.refreshRates.size();
+        requestRefresh(app);
+      }
+      break;
+    case SET_RECENTER: recenter(app, head); break;
+    case SET_STATS: app.hud = !app.hud; break;
+  }
+}
+
+static float currentHz(App& app) {
+  if (app.refreshRates.empty()) return 0;
+  float hz = app.refreshRates[app.refreshIndex];
+  if (app.xrGetDisplayRefreshRateFB) app.xrGetDisplayRefreshRateFB(app.session, &hz);
+  return hz;
+}
+
+static std::string settingLabel(App& app, int which) {
+  char b[64];
+  switch (which) {
+    case SET_SPACEWARP: snprintf(b, sizeof b, "SpaceWarp %s", app.extSpaceWarp ? (app.spaceWarp ? "ON" : "off") : "n/a"); break;
+    case SET_QUALITY: snprintf(b, sizeof b, "Quality %s", app.high ? "HIGH" : "std"); break;
+    case SET_PASSTHROUGH: snprintf(b, sizeof b, "Passthru %s", app.ptLayer ? (app.ptOn ? "ON" : "off") : "n/a"); break;
+    case SET_FOVEATION: snprintf(b, sizeof b, "Foveat %s", app.extFoveation ? FOVE_NAMES[app.foveLevel] : "n/a"); break;
+    case SET_RESOLUTION: snprintf(b, sizeof b, "Res %.2fx", SCALES[app.scaleIndex]); break;
+    case SET_REFRESH: snprintf(b, sizeof b, "Display %.0f Hz", currentHz(app)); break;
+    case SET_RECENTER: snprintf(b, sizeof b, "Recenter"); break;
+    default: snprintf(b, sizeof b, "Stats %s", app.hud ? "ON" : "off"); break;
+  }
+  return b;
+}
+
+// ---------------------------------------------------------------- hands
+// Menu layout, in metres, in the menu's own plane (x right, y up, facing you).
+static const float MENU_W = 0.17f, BTN_W = 0.080f, BTN_H = 0.028f, BTN_GAP = 0.010f, MENU_TOP = 0.040f;
+static void buttonRect(int i, float& x0, float& y0, float& x1, float& y1) {
+  int col = i % 2, row = i / 2;
+  x0 = -MENU_W / 2 + col * (BTN_W + BTN_GAP);
+  x1 = x0 + BTN_W;
+  y1 = -row * (BTN_H + BTN_GAP * 0.6f);
+  y0 = y1 - BTN_H;
+}
+
+static M4 facing(const V3& pos, const V3& eye) {
+  V3 z = normalize(eye - pos);
+  V3 x = cross(V3(0, 1, 0), z);
+  if (length(x) < 1e-3f) x = V3(1, 0, 0);
+  x = normalize(x);
+  V3 y = cross(z, x);
+  M4 m = M4::identity();
+  m.m[0] = x.x; m.m[1] = x.y; m.m[2] = x.z;
+  m.m[4] = y.x; m.m[5] = y.y; m.m[6] = y.z;
+  m.m[8] = z.x; m.m[9] = z.y; m.m[10] = z.z;
+  m.m[12] = pos.x; m.m[13] = pos.y; m.m[14] = pos.z;
+  return m;
+}
+
+static void handleHands(App& app, XrTime time, const M4& head) {
+  if (!app.extHands) return;
+  V3 eye(head.m[12], head.m[13], head.m[14]);
+  for (int h = 0; h < 2; h++) {
+    app.handActive[h] = false;
+    if (!app.tracker[h]) continue;
+    XrHandJointsLocateInfoEXT li{XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT};
+    li.baseSpace = app.local;
+    li.time = time;
+    XrHandJointLocationsEXT locs{XR_TYPE_HAND_JOINT_LOCATIONS_EXT};
+    locs.jointCount = XR_HAND_JOINT_COUNT_EXT;
+    locs.jointLocations = app.joints[h];
+    if (XR_FAILED(app.xrLocateHandJointsEXT(app.tracker[h], &li, &locs)) || !locs.isActive) { app.pinching[h] = false; continue; }
+    const XrHandJointLocationEXT& th = app.joints[h][XR_HAND_JOINT_THUMB_TIP_EXT];
+    const XrHandJointLocationEXT& ix = app.joints[h][XR_HAND_JOINT_INDEX_TIP_EXT];
+    const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT;
+    if (!(th.locationFlags & need) || !(ix.locationFlags & need)) { app.pinching[h] = false; continue; }
+    app.handActive[h] = true;
+    V3 t(th.pose.position.x, th.pose.position.y, th.pose.position.z), i(ix.pose.position.x, ix.pose.position.y, ix.pose.position.z);
+    app.indexTip[h] = i;
+    app.pinchPt[h] = (t + i) * 0.5f;
+    float d = length(t - i);
+    // Hysteresis so a pinch does not flicker.
+    if (!app.pinching[h] && d < 0.018f) app.pinching[h] = true;
+    else if (app.pinching[h] && d > 0.035f) app.pinching[h] = false;
+  }
+
+  // Menu: left palm turned towards your face.
+  bool wasVisible = app.menuVisible;
+  if (app.handActive[0] && (app.joints[0][XR_HAND_JOINT_PALM_EXT].locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
+    const XrPosef& pp = app.joints[0][XR_HAND_JOINT_PALM_EXT].pose;
+    M4 palm = fromPose(pp);
+    V3 palmPos(pp.position.x, pp.position.y, pp.position.z);
+    V3 normal(-palm.m[4], -palm.m[5], -palm.m[6]);  // the palm faces the joint's -Y
+    float facingYou = dot(normal, normalize(eye - palmPos));
+    if (!app.menuVisible && facingYou > 0.55f) app.menuVisible = true;
+    else if (app.menuVisible && facingYou < 0.3f && app.hoverButton < 0) app.menuVisible = false;
+    if (app.menuVisible) {
+      V3 target = palmPos + V3(0, 0.15f, 0);
+      // Smooth it so the buttons hold still enough to poke.
+      if (!wasVisible || !app.menuPosInit) app.menuPos = target;
+      else app.menuPos = app.menuPos + (target - app.menuPos) * 0.25f;
+      app.menuPosInit = true;
+      app.menuPose = facing(app.menuPos, eye);
+    }
+  } else if (app.hoverButton < 0) {
+    app.menuVisible = false;
+  }
+
+  // Poke buttons with the right index fingertip.
+  app.hoverButton = -1;
+  if (app.menuVisible && app.handActive[1]) {
+    V3 q = rigidInverse(app.menuPose).point(app.indexTip[1]);
+    int inside = -1;
+    for (int b = 0; b < SET_COUNT; b++) {
+      float x0, y0, x1, y1;
+      buttonRect(b, x0, y0, x1, y1);
+      if (q.x > x0 && q.x < x1 && q.y > y0 && q.y < y1) inside = b;
+    }
+    if (inside >= 0 && q.z > -0.03f && q.z < 0.05f) app.hoverButton = inside;
+    if (app.pokeArmed && inside >= 0 && q.z < 0.008f && q.z > -0.03f) {
+      doSetting(app, inside, head);
+      app.pokeArmed = false;
+    }
+    if (q.z > 0.025f || inside < 0) app.pokeArmed = true;
+  }
+
+  // Pinch to move, two-hand pinch to scale and turn. The menu hand and a
+  // poking finger never grab.
+  bool use[2] = {app.pinching[0] && !app.menuVisible, app.pinching[1] && app.hoverButton < 0};
+  int mask = (use[0] ? 1 : 0) | (use[1] ? 2 : 0);
+  if (app.grabbing) mask = 0;  // a controller is holding it
+  if (mask != app.handGrab) {
+    app.handGrab = mask;
+    app.handGrabPose0 = app.objectPose;
+    app.handScale0 = app.userScale;
+    if (mask == 3) {
+      V3 d = app.pinchPt[1] - app.pinchPt[0];
+      app.handD0 = fmaxf(length(d), 0.02f);
+      app.handMid0 = (app.pinchPt[0] + app.pinchPt[1]) * 0.5f;
+      app.handYaw0 = atan2f(d.x, d.z);
+    } else if (mask) {
+      app.handP0 = app.pinchPt[mask == 1 ? 0 : 1];
+    }
+  }
+  if (app.handGrab == 1 || app.handGrab == 2) {
+    V3 delta = app.pinchPt[app.handGrab == 1 ? 0 : 1] - app.handP0;
+    app.objectPose = translate(delta) * app.handGrabPose0;
+  } else if (app.handGrab == 3) {
+    V3 d = app.pinchPt[1] - app.pinchPt[0];
+    float k = length(d) / app.handD0;
+    app.userScale = fminf(fmaxf(app.handScale0 * k, 0.25f), 8.0f);
+    V3 mid = (app.pinchPt[0] + app.pinchPt[1]) * 0.5f;
+    float dyaw = atan2f(d.x, d.z) - app.handYaw0;
+    V3 p0(app.handGrabPose0.m[12], app.handGrabPose0.m[13], app.handGrabPose0.m[14]);
+    M4 rot = app.handGrabPose0;
+    rot.m[12] = rot.m[13] = rot.m[14] = 0;
+    app.objectPose = translate(p0 + (mid - app.handMid0)) * rotY(dyaw) * rot;
+  }
+}
+
 static void handleInput(App& app, XrTime time, const M4& head, float dt) {
   XrActiveActionSet active{app.actionSet, XR_NULL_PATH};
   XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
@@ -826,22 +1039,16 @@ static void handleInput(App& app, XrTime time, const M4& head, float dt) {
     bool edge = t > 0.6f && app.prevTrigger[h] <= 0.6f;
     app.prevTrigger[h] = t;
     if (!edge) continue;
-    if (h == 1 && app.extSpaceWarp) app.spaceWarp = !app.spaceWarp;
-    if (h == 0 && app.extFoveation) { app.foveLevel = (app.foveLevel + 1) % 4; applyFoveation(app); }
+    doSetting(app, h == 1 ? SET_SPACEWARP : SET_FOVEATION, head);
   }
-  if (pressed(app, app.aA)) app.high = !app.high;
-  if (pressed(app, app.aB) && app.ptLayer) { app.ptOn = !app.ptOn; applyPassthrough(app); }
-  if (pressed(app, app.aX)) recenter(app, head);
-  if (pressed(app, app.aY)) app.hud = !app.hud;
-  if (pressed(app, app.aStickClick, app.hand[0])) {
-    app.scaleIndex = (app.scaleIndex + 1) % 3;
-    app.pendingResize = true;  // swapchains are rebuilt before the next frame
-  }
+  if (pressed(app, app.aA)) doSetting(app, SET_QUALITY, head);
+  if (pressed(app, app.aB)) doSetting(app, SET_PASSTHROUGH, head);
+  if (pressed(app, app.aX)) doSetting(app, SET_RECENTER, head);
+  if (pressed(app, app.aY)) doSetting(app, SET_STATS, head);
+  // Swapchains are rebuilt before the next frame.
+  if (pressed(app, app.aStickClick, app.hand[0])) doSetting(app, SET_RESOLUTION, head);
   float lg = value(app, app.aGrip, app.hand[0]);
-  if (lg > 0.6f && app.prevGrip[0] <= 0.6f && !app.refreshRates.empty()) {
-    app.refreshIndex = (app.refreshIndex + 1) % (int)app.refreshRates.size();
-    requestRefresh(app);
-  }
+  if (lg > 0.6f && app.prevGrip[0] <= 0.6f) doSetting(app, SET_REFRESH, head);
   app.prevGrip[0] = lg;
 
   // Grab with the right grip: the scene follows the controller rigidly.
@@ -855,6 +1062,8 @@ static void handleInput(App& app, XrTime time, const M4& head, float dt) {
     }
     if (app.grabbing) app.objectPose = app.aimPose[1] * app.grabOffset;
   }
+
+  handleHands(app, time, head);
 
   // Scale with the right stick.
   XrVector2f s = stick(app, app.hand[1]);
@@ -935,8 +1144,61 @@ static void addQuad(std::vector<FlatVertex>& out, const M4& m, float x0, float y
   for (auto& q : p) out.push_back({q.x, q.y, q.z, r, g, b, a});
 }
 
-static void buildOverlay(App& app, std::vector<FlatVertex>& out) {
+static void addText(std::vector<FlatVertex>& out, const M4& panel, float x, float y, float unit, const char* text,
+                    uint8_t r, uint8_t g, uint8_t b) {
+  static char buf[60000];
+  int quads = stb_easy_font_print(0, 0, (char*)text, nullptr, buf, sizeof buf);
+  // stb's y runs down: flip it (rotX(pi)) and lift the text just off the panel.
+  M4 m = panel * translate({x, y, 0.0015f}) * scale(unit) * rotX((float)M_PI);
+  for (int i = 0; i < quads * 4; i++) {
+    const float* v = (const float*)(buf + i * 16);
+    V3 p = m.point({v[0], v[1], 0});
+    out.push_back({p.x, p.y, p.z, r, g, b, 255});
+  }
+}
+
+static void addDot(std::vector<FlatVertex>& out, const M4& head, const V3& p, float size, uint8_t r, uint8_t g, uint8_t b,
+                   uint8_t a) {
+  M4 m = head;
+  m.m[12] = p.x; m.m[13] = p.y; m.m[14] = p.z;
+  addQuad(out, m * rotZ(0.785f), -size, -size, size, size, r, g, b, a);
+}
+
+static void buildHandOverlay(App& app, std::vector<FlatVertex>& out, const M4& head) {
+  if (!app.extHands) return;
+  for (int h = 0; h < 2; h++) {
+    if (!app.handActive[h]) continue;
+    bool held = app.handGrab & (1 << h);
+    addDot(out, head, app.pinchPt[h], app.pinching[h] ? 0.006f : 0.004f, held ? 255 : 140, held ? 200 : 190, held ? 120 : 255,
+           app.pinching[h] ? 230 : 140);
+  }
+  if (!app.menuVisible) return;
+  const M4& m = app.menuPose;
+  float bottom = -(SET_COUNT / 2) * (BTN_H + BTN_GAP * 0.6f);
+  addQuad(out, m, -MENU_W / 2 - 0.008f, MENU_TOP + 0.006f, MENU_W / 2 + 0.008f, bottom - 0.004f, 8, 10, 18, 215);
+  // Stats lines at the top.
+  char gpu[32] = "n/a";
+  if (app.timerOk) snprintf(gpu, sizeof gpu, "%.1f ms", app.gpuMs);
+  char stats[256];
+  snprintf(stats, sizeof stats, "App %.1f fps   GPU %s\nEye %dx%d", app.fps, gpu, app.color[0].width, app.color[0].height);
+  addText(out, m, -MENU_W / 2, MENU_TOP, 0.0011f, stats, 255, 236, 200);
+  for (int b = 0; b < SET_COUNT; b++) {
+    float x0, y0, x1, y1;
+    buttonRect(b, x0, y0, x1, y1);
+    bool hov = app.hoverButton == b;
+    addQuad(out, m * translate({0, 0, 0.0008f}), x0, y0, x1, y1, hov ? 70 : 32, hov ? 90 : 40, hov ? 140 : 62, 235);
+    std::string label = settingLabel(app, b);
+    const float unit = 0.00085f;
+    float tw = stb_easy_font_width((char*)label.c_str()) * unit;
+    addText(out, m, (x0 + x1) * 0.5f - tw * 0.5f, (y0 + y1) * 0.5f + 3.5f * unit, unit, label.c_str(), 235, 240, 255);
+  }
+  // Fingertip marker, so you can see how close you are.
+  if (app.handActive[1]) addDot(out, head, app.indexTip[1], 0.003f, 255, 255, 255, app.hoverButton >= 0 ? 255 : 160);
+}
+
+static void buildOverlay(App& app, std::vector<FlatVertex>& out, const M4& head) {
   out.clear();
+  buildHandOverlay(app, out, head);
   // Controller markers: a small diamond at each aim pose.
   for (int h = 0; h < 2; h++) {
     if (!app.aimValid[h]) continue;
@@ -1081,7 +1343,7 @@ static void renderFrame(App& app) {
 
     M4 model = modelMatrix(app);
     static std::vector<FlatVertex> overlay;
-    buildOverlay(app, overlay);
+    buildOverlay(app, overlay, head);
 
     // GPU timer around both eyes.
     int qi = app.timerFrame % 4;
