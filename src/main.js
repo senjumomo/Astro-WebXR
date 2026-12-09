@@ -3,25 +3,25 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=26';
-import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=26';
+} from './bodies.js?v=27';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=27';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
   makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
-} from './materials.js?v=26';
-import { Button, Card, TextPanel, GlassPanel, makeLabel } from './ui.js?v=26';
-import { Bloom } from './bloom.js?v=26';
-import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=26';
-import { createGalaxyScene } from './scenes/galaxy.js?v=26';
-import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=26';
-import { createAndromedaScene } from './scenes/andromeda.js?v=26';
-import { createSupernovaScene } from './scenes/supernova.js?v=26';
-import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=26';
-import { createSunScene, drawSunThumb } from './scenes/sun.js?v=26';
-import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=26';
-import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=26';
-import { createGigapixelScene, drawGigapixelThumb } from './scenes/gigapixel.js?v=26';
+} from './materials.js?v=27';
+import { Button, Card, TextPanel, GlassPanel, makeLabel } from './ui.js?v=27';
+import { Bloom } from './bloom.js?v=27';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=27';
+import { createGalaxyScene } from './scenes/galaxy.js?v=27';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=27';
+import { createAndromedaScene } from './scenes/andromeda.js?v=27';
+import { createSupernovaScene } from './scenes/supernova.js?v=27';
+import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=27';
+import { createSunScene, drawSunThumb } from './scenes/sun.js?v=27';
+import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=27';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=27';
+import { createGigapixelScene, drawGigapixelThumb } from './scenes/gigapixel.js?v=27';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
@@ -723,7 +723,7 @@ scene.add(controlPanel);
 // Layout, in metres. The panel is one frosted card: a header with the scene
 // and what is happening, a time strip, view toggles, and (in scenes that have
 // them) things you can add.
-const PANEL_W = 0.4, PAD = 0.012, GAP = 0.008, ROW_H = 0.05, HEAD_H = 0.05, CAPTION_H = 0.016, PANEL_TOP = 0.085;
+const PANEL_W = 0.4, PAD = 0.012, GAP = 0.008, ROW_H = 0.05, HEAD_H = 0.05, CAPTION_H = 0.016, PANEL_TOP = 0.085, THUMB_H = 0.058;
 const glass = new GlassPanel(PANEL_W, 0.2);
 controlPanel.add(glass.mesh);
 const statusPanel = new TextPanel(0.37, HEAD_H);
@@ -756,9 +756,13 @@ const objectButtons = new Map(); // scene -> [{ button, obj }]
 function objectButtonsFor(sc) {
   if (!sc.objects?.length) return [];
   if (!objectButtons.has(sc)) {
-    const n = Math.max(sc.objects.length, 4);
     objectButtons.set(sc, sc.objects.map((obj) => {
-      const button = new Button(obj.label, () => obj.run(), tileW(n), ROW_H, obj.icon);
+      // Objects can come in groups (obj.group), each with its own caption and
+      // up to obj.perRow tiles a row; picture tiles (obj.thumb) are taller.
+      const inGroup = sc.objects.filter((o) => o.group === obj.group).length;
+      const n = Math.max(Math.min(inGroup, obj.perRow ?? inGroup), 4);
+      const button = new Button(obj.label, () => obj.run(), tileW(n), obj.thumb ? THUMB_H : ROW_H, obj.icon);
+      if (obj.thumb) button.setThumb(obj.thumb);
       buttonList.push(button);
       buttonMeshes.push(button.mesh);
       return { button, obj };
@@ -784,14 +788,22 @@ function layoutPanel(sc) {
   objectRow.clear();
   const objs = objectButtonsFor(sc);
   objectRow.visible = objs.length > 0;
-  if (objs.length) {
+  const groups = [...new Set(objs.map((o) => o.obj.group))];
+  for (const group of groups) {
+    const items = objs.filter((o) => o.obj.group === group);
     y -= GAP;
-    captions.push({ text: sc.objectsCaption || 'Add to the scene', y: PANEL_TOP - (y - CAPTION_H / 2) });
+    captions.push({ text: group || sc.objectsCaption || 'Add to the scene', y: PANEL_TOP - (y - CAPTION_H / 2) });
     y -= CAPTION_H;
-    const row = objs.map((o) => o.button);
-    for (const b of row) objectRow.add(b.mesh);
-    placeRow(row, y - ROW_H / 2);
-    y -= ROW_H;
+    const per = items[0].obj.perRow ?? items.length;
+    for (let i = 0; i < items.length; i += per) {
+      if (i) y -= GAP;
+      const row = items.slice(i, i + per).map((o) => o.button);
+      const rh = items[i].obj.thumb ? THUMB_H : ROW_H;
+      for (const b of row) objectRow.add(b.mesh);
+      const w = tileW(Math.max(per, 4));
+      row.forEach((b, j) => b.mesh.position.set(-PANEL_W / 2 + PAD + w / 2 + j * (w + GAP), y - rh / 2, 0));
+      y -= rh;
+    }
   }
   y -= PAD;
   const h = PANEL_TOP - y;

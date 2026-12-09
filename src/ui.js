@@ -123,7 +123,34 @@ export class Button extends CanvasPlane {
     ctx.fillStyle = fg;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    if (this.icon) {
+    if (this.thumb) {
+      // A picture tile: the image fills the button, its name on a strip below.
+      const im = this.thumbImage;
+      const pad = 10, iw = w - pad * 2, ih = h - pad * 2;
+      ctx.save();
+      roundRect(ctx, pad, pad, iw, ih, r * 0.7);
+      ctx.clip();
+      if (im?.complete && im.naturalWidth) {
+        const k = Math.max(iw / im.naturalWidth, ih / im.naturalHeight);
+        const dw = im.naturalWidth * k, dh = im.naturalHeight * k;
+        ctx.drawImage(im, pad + (iw - dw) / 2, pad + (ih - dh) / 2, dw, dh);
+      } else { ctx.fillStyle = '#0b0e1a'; ctx.fillRect(pad, pad, iw, ih); }
+      const sh = h * 0.27;
+      ctx.fillStyle = 'rgba(6,8,16,0.78)';
+      ctx.fillRect(pad, h - pad - sh, iw, sh);
+      ctx.restore();
+      if (this.active || this.hovered) {
+        roundRect(ctx, 5, 5, w - 10, h - 10, r);
+        ctx.lineWidth = 9;
+        ctx.strokeStyle = this.active ? '#7fd4ff' : 'rgba(255,255,255,0.85)';
+        ctx.stroke();
+      }
+      ctx.fillStyle = this.flash > 0 ? '#ffd68c' : '#f4f6ff';
+      let size = Math.round(h * 0.14);
+      ctx.font = `600 ${size}px ${FONT}`;
+      while (ctx.measureText(this.label).width > iw - 16 && size > 10) ctx.font = `600 ${--size}px ${FONT}`;
+      ctx.fillText(this.label, w / 2, h - pad - sh / 2);
+    } else if (this.icon) {
       drawIcon(ctx, this.icon, w / 2, h * 0.4, h * 0.36, fg);
       ctx.font = `600 ${Math.round(h * 0.19)}px ${FONT}`;
       ctx.fillText(this.label, w / 2, h * 0.78);
@@ -132,6 +159,13 @@ export class Button extends CanvasPlane {
       ctx.fillText(this.label, w / 2, h / 2 + 2);
     }
     this.commit();
+  }
+  setThumb(url) {
+    this.thumb = url;
+    this.thumbImage = new Image();
+    this.thumbImage.crossOrigin = 'anonymous';
+    this.thumbImage.onload = () => this.draw();
+    this.thumbImage.src = url;
   }
   press() {
     if (this.disabled) return;

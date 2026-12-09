@@ -7,40 +7,41 @@
 // apart to zoom; thumbstick or mouse wheel to zoom; the menu has the rest.
 
 import * as THREE from 'three';
-import { TextPanel } from '../ui.js?v=26';
+import { TextPanel } from '../ui.js?v=27';
 
 const HUBBLE = 'https://cdn.esahubble.org/archives/images/zoomable/';
 const WEBB = 'https://cdn.esawebb.org/archives/images/zoomable/';
 export const GIGAPIXEL_IMAGES = [
-  { id: 'heic1502a', base: HUBBLE, w: 69536, h: 22230, title: 'Andromeda Galaxy', note: 'Hubble · 1.5 gigapixels · over 100 million stars', credit: 'NASA, ESA, J. Dalcanton, B.F. Williams, L.C. Johnson (University of Washington), the PHAT team, R. Gendler' },
-  { id: 'heic2501a', base: HUBBLE, w: 42208, h: 9870, title: 'Andromeda panorama (2025)', note: 'Hubble · the largest photomosaic of Andromeda', credit: 'NASA, ESA, B.F. Williams (University of Washington), Z. Chen, L.C. Johnson, D. Lang' },
+  { id: 'heic1502a', base: HUBBLE, w: 69536, h: 22230, title: 'Andromeda Galaxy', short: 'Andromeda', note: 'Hubble · 1.5 gigapixels · over 100 million stars', credit: 'NASA, ESA, J. Dalcanton, B.F. Williams, L.C. Johnson (University of Washington), the PHAT team, R. Gendler' },
+  { id: 'heic2501a', base: HUBBLE, w: 42208, h: 9870, title: 'Andromeda panorama (2025)', short: 'Andromeda 2025', note: 'Hubble · the largest photomosaic of Andromeda', credit: 'NASA, ESA, B.F. Williams (University of Washington), Z. Chen, L.C. Johnson, D. Lang' },
   { id: 'heic0707a', base: HUBBLE, w: 29566, h: 14321, title: 'Carina Nebula', note: 'Hubble · star birth in the extreme', credit: 'NASA, ESA, N. Smith (University of California, Berkeley), The Hubble Heritage Team (STScI/AURA)' },
   { id: 'heic0601a', base: HUBBLE, w: 18000, h: 18000, title: 'Orion Nebula', note: 'Hubble · 3000 stars, many just born', credit: 'NASA, ESA, M. Robberto (STScI/ESA) and the Hubble Space Telescope Orion Treasury Project Team' },
   { id: 'heic1206a', base: HUBBLE, w: 20323, h: 16259, title: 'Tarantula Nebula', note: 'Hubble · the biggest stellar nursery near us', credit: 'NASA, ESA, D. Lennon and E. Sabbi (ESA/STScI), J. Anderson, S. E. de Mink, R. van der Marel, T. Sohn, N. Walborn (STScI), et al.' },
   { id: 'heic0506a', base: HUBBLE, w: 11477, h: 7965, title: 'Whirlpool Galaxy', note: 'Hubble · M51 and its companion', credit: 'NASA, ESA, S. Beckwith (STScI) and The Hubble Heritage Team (STScI/AURA)' },
   { id: 'heic1509a', base: HUBBLE, w: 8919, h: 6683, title: 'Westerlund 2', note: 'Hubble · 25th anniversary image', credit: 'NASA, ESA, the Hubble Heritage Team (STScI/AURA), A. Nota (ESA/STScI), and the Westerlund 2 Science Team' },
   { id: 'weic2205a', base: WEBB, w: 14575, h: 8441, title: 'Cosmic Cliffs', note: 'Webb · the edge of a star-forming cavity in Carina', credit: 'NASA, ESA, CSA, STScI' },
-  { id: 'weic2212a', base: WEBB, w: 14557, h: 8418, title: 'Tarantula Nebula (Webb)', note: 'Webb · in infrared, through the dust', credit: 'NASA, ESA, CSA, STScI, Webb ERO Production Team' },
+  { id: 'weic2212a', base: WEBB, w: 14557, h: 8418, title: 'Tarantula Nebula (Webb)', short: 'Tarantula (Webb)', note: 'Webb · in infrared, through the dust', credit: 'NASA, ESA, CSA, STScI, Webb ERO Production Team' },
   { id: 'weic2301a', base: WEBB, w: 7884, h: 11451, title: 'NGC 346', note: 'Webb · a star cluster in the Small Magellanic Cloud', credit: 'NASA, ESA, CSA, O. De Marchi (ESA), M. Meixner, A. Pagan (STScI)' },
 ];
 
-const D = 1.8;                    // screen radius (m): it curves around you
-const ARC = 1.75;                 // horizontal span (rad, ~100 degrees)
-const H = 1.5;                    // height (m)
-const ARCV = 2 * Math.atan(H / 2 / D);
-const SCREEN_PX = 2600;           // pixels across the screen we aim to resolve
+const D = 1.8;                    // screen radius (m): you sit at its centre
+const ARC0 = 1.75, H0 = 1.5;      // screen size with the whole image in view (~100 deg x 1.5 m)
+const MAX_ARC = 5.8;              // it grows as you zoom, up to ~330 degrees around you...
+const MAX_H = 2 * D * Math.tan(Math.PI / 4); // ...and 90 degrees top to bottom
+const PX_PER_RAD = 1200;          // detail we load: image pixels per radian (~21 per degree)
 const TILE = 256;
-const MAX_LOADS = 6, MAX_TEXTURES = 260, POOL = 320;
+const MAX_LOADS = 6, MAX_TEXTURES = 420, POOL = 480;
 
 const TILE_VS = /* glsl */`
   uniform vec4 uRect;   // screen x0, y0, x1, y1 (0..1, y down)
   uniform vec4 uUv;     // tile u0, v0, u1, v1 (0..1, v down)
+  uniform float uArc, uH;
   varying vec2 vUv;
   void main() {
     vec2 t = vec2(uv.x, 1.0 - uv.y);
     vec2 s = mix(uRect.xy, uRect.zw, t);
-    float a = (s.x - 0.5) * ${ARC.toFixed(4)};
-    vec3 p = vec3(sin(a) * ${D.toFixed(3)}, (0.5 - s.y) * ${H.toFixed(3)}, ${D.toFixed(3)} - cos(a) * ${D.toFixed(3)});
+    float a = (s.x - 0.5) * uArc;
+    vec3 p = vec3(sin(a) * ${D.toFixed(3)}, (0.5 - s.y) * uH, ${D.toFixed(3)} - cos(a) * ${D.toFixed(3)});
     vUv = mix(uUv.xy, uUv.zw, t);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
   }`;
@@ -57,10 +58,11 @@ export function createGigapixelScene(ctx) {
   const root = new THREE.Group();
   root.position.y = 0.12; // centre the screen on your eyes (the scene sits 12 cm low)
   const geo = new THREE.PlaneGeometry(1, 1, 24, 4);
+  const shape = { uArc: { value: ARC0 }, uH: { value: H0 } }; // shared by every tile
 
   // Dark backing so the room does not show around a narrow image.
-  const backing = new THREE.Mesh(geo, new THREE.ShaderMaterial({
-    uniforms: { uRect: { value: new THREE.Vector4(-0.005, -0.01, 1.005, 1.01) }, uUv: { value: new THREE.Vector4() } },
+  const backing = new THREE.Mesh(new THREE.PlaneGeometry(1, 1, 128, 2), new THREE.ShaderMaterial({
+    uniforms: { ...shape, uRect: { value: new THREE.Vector4(-0.003, -0.006, 1.003, 1.006) }, uUv: { value: new THREE.Vector4() } },
     vertexShader: TILE_VS,
     fragmentShader: 'void main() { gl_FragColor = vec4(0.012, 0.014, 0.024, 1.0); }',
     depthWrite: false, depthTest: false, side: THREE.DoubleSide,
@@ -72,7 +74,7 @@ export function createGigapixelScene(ctx) {
   const pool = [];
   for (let i = 0; i < POOL; i++) {
     const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({
-      uniforms: { map: { value: null }, uRect: { value: new THREE.Vector4() }, uUv: { value: new THREE.Vector4() }, uFade: { value: 1 } },
+      uniforms: { ...shape, map: { value: null }, uRect: { value: new THREE.Vector4() }, uUv: { value: new THREE.Vector4() }, uFade: { value: 1 } },
       vertexShader: TILE_VS, fragmentShader: TILE_FS, depthWrite: false, depthTest: false, side: THREE.DoubleSide,
     }));
     m.frustumCulled = false;
@@ -81,12 +83,11 @@ export function createGigapixelScene(ctx) {
     pool.push(m);
   }
 
-  // Title and credit under the screen.
+  // Title and credit under the screen (hidden once the screen fills your view).
   const caption = new TextPanel(1.2, 0.06);
-  caption.mesh.position.set(0, -H / 2 - 0.05, 0.05);
   root.add(caption.mesh);
 
-  let img = null, levels = [], view = null;
+  let img = null, levels = [], view = null, imageIndex = 0, baseLevel = 0;
   const cache = new Map();   // key -> { tex, state: 'loading' | 'ready' | 'failed', used, born }
   let loading = 0, frame = 0;
 
@@ -110,16 +111,21 @@ export function createGigapixelScene(ctx) {
       { text: `${img.note}  ·  Credit: ${img.credit}`, size: 0.24, color: '#b8c2dc' },
     ]);
   }
-  let imageIndex = 0, baseLevel = 0;
-  const aspect = (D * ARC) / H;
-  function fitWidth() { return Math.max(img.w, img.h * aspect) * 1.02; }
-  function fit() { view = { cx: img.w / 2, cy: img.h / 2, vw: fitWidth() }; }
+
+  // The view: image point at the screen's centre, and zoom as image pixels per
+  // radian of your view. The screen is as big as the image at that zoom, up to
+  // its limits; past them you pan around inside it.
+  const fitPpr = () => Math.max(img.w / ARC0, img.h * D / H0);
+  function fit() { view = { cx: img.w / 2, cy: img.h / 2, ppr: fitPpr() }; }
+  let arc = ARC0, sh = H0, vw = 1, vh = 1;
   function clampView() {
-    view.vw = THREE.MathUtils.clamp(view.vw, SCREEN_PX * 0.35, fitWidth() * 1.3);
-    const vh = view.vw / aspect;
-    const mx = Math.max(0, (img.w - view.vw) / 2) + view.vw * 0.25, my = Math.max(0, (img.h - vh) / 2) + vh * 0.25;
-    view.cx = THREE.MathUtils.clamp(view.cx, img.w / 2 - mx, img.w / 2 + mx);
-    view.cy = THREE.MathUtils.clamp(view.cy, img.h / 2 - my, img.h / 2 + my);
+    view.ppr = THREE.MathUtils.clamp(view.ppr, Math.min(PX_PER_RAD / 3, fitPpr()), fitPpr()); // bigger = zoomed out
+    arc = Math.min(img.w / view.ppr, MAX_ARC);
+    sh = Math.min(img.h * D / view.ppr, MAX_H);
+    vw = arc * view.ppr;
+    vh = sh / D * view.ppr;
+    view.cx = THREE.MathUtils.clamp(view.cx, vw / 2, Math.max(img.w - vw / 2, vw / 2));
+    view.cy = THREE.MathUtils.clamp(view.cy, vh / 2, Math.max(img.h - vh / 2, vh / 2));
   }
 
   function tileUrl(L, x, y) {
@@ -128,7 +134,6 @@ export function createGigapixelScene(ctx) {
     return `${img.base}${img.id}/TileGroup${group}/${L}-${x}-${y}.jpg`;
   }
   function request(L, x, y, key) {
-    if (loading >= MAX_LOADS) return;
     const entry = { tex: null, state: 'loading', used: frame, born: 0 };
     cache.set(key, entry);
     loading++;
@@ -154,17 +159,16 @@ export function createGigapixelScene(ctx) {
   }
   function evict() {
     if (cache.size <= MAX_TEXTURES) return;
-    const old = [...cache.entries()].filter(([k, e]) => e.state !== 'loading' && !k.startsWith(baseLevel + '-'))
+    const old = [...cache.entries()].filter(([k, e]) => e.state !== 'loading' && e.used !== frame && !k.startsWith(baseLevel + '-'))
       .sort((a, b) => a[1].used - b[1].used);
     for (let i = 0; i < old.length && cache.size > MAX_TEXTURES; i++) { old[i][1].tex?.dispose(); cache.delete(old[i][0]); }
   }
 
-  // Which tiles of level L cover the view; calls fn(x, y, px0, py0, px1, py1) in full-res pixels.
+  // Tiles of level L that cover the view; fn(x, y, px0, py0, px1, py1) in full-res pixels.
   function visibleTiles(L, fn) {
     const l = levels[L];
     const kx = img.w / l.w, ky = img.h / l.h;
-    const vh = view.vw / aspect;
-    const x0 = Math.max(0, Math.floor((view.cx - view.vw / 2) / kx / TILE)), x1 = Math.min(l.cols - 1, Math.floor((view.cx + view.vw / 2) / kx / TILE));
+    const x0 = Math.max(0, Math.floor((view.cx - vw / 2) / kx / TILE)), x1 = Math.min(l.cols - 1, Math.floor((view.cx + vw / 2) / kx / TILE));
     const y0 = Math.max(0, Math.floor((view.cy - vh / 2) / ky / TILE)), y1 = Math.min(l.rows - 1, Math.floor((view.cy + vh / 2) / ky / TILE));
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
       fn(x, y, x * TILE * kx, y * TILE * ky, Math.min((x + 1) * TILE, l.w) * kx, Math.min((y + 1) * TILE, l.h) * ky);
@@ -174,9 +178,8 @@ export function createGigapixelScene(ctx) {
   let used = 0;
   function place(tex, px0, py0, px1, py1, order, fade) {
     if (used >= POOL) return;
-    const vh = view.vw / aspect;
-    let sx0 = 0.5 + (px0 - view.cx) / view.vw, sx1 = 0.5 + (px1 - view.cx) / view.vw;
-    let sy0 = 0.5 + (py0 - view.cy) / vh, sy1 = 0.5 + (py1 - view.cy) / vh;
+    const sx0 = 0.5 + (px0 - view.cx) / vw, sx1 = 0.5 + (px1 - view.cx) / vw;
+    const sy0 = 0.5 + (py0 - view.cy) / vh, sy1 = 0.5 + (py1 - view.cy) / vh;
     if (sx1 <= 0 || sx0 >= 1 || sy1 <= 0 || sy0 >= 1) return;
     // Clip to the screen, and the tile's texture coordinates with it.
     const cx0 = Math.max(sx0, 0), cx1 = Math.min(sx1, 1), cy0 = Math.max(sy0, 0), cy1 = Math.min(sy1, 1);
@@ -191,8 +194,7 @@ export function createGigapixelScene(ctx) {
   }
 
   function targetLevel() {
-    const need = SCREEN_PX / view.vw; // level pixels per full-res pixel we want
-    for (let L = 0; L < levels.length; L++) if (levels[L].w / img.w >= need * 0.85) return L;
+    for (let L = 0; L < levels.length; L++) if (levels[L].w / img.w * view.ppr >= PX_PER_RAD * 0.85) return L;
     return levels.length - 1;
   }
 
@@ -200,6 +202,10 @@ export function createGigapixelScene(ctx) {
   function update() {
     frame++;
     clampView();
+    shape.uArc.value = arc;
+    shape.uH.value = sh;
+    caption.mesh.visible = sh < 1.6;
+    caption.mesh.position.set(0, -sh / 2 - 0.05, 0.05);
     const Lt = Math.max(targetLevel(), baseLevel);
     // Requests: the base level first, then the target level from the centre out.
     const wanted = [];
@@ -207,16 +213,20 @@ export function createGigapixelScene(ctx) {
       const key = `${L}-${x}-${y}`;
       const e = cache.get(key);
       if (e) { e.used = frame; return; }
-      wanted.push({ L, x, y, key, dist: Math.hypot((a + c) / 2 - view.cx, (b + d) / 2 - view.cy) });
+      wanted.push({ L, x, y, key, dist: (L === baseLevel ? -1e12 : 0) + Math.hypot((a + c) / 2 - view.cx, (b + d) / 2 - view.cy) });
     });
     want(baseLevel);
     if (Lt > baseLevel) want(Lt);
-    wanted.sort((p, q) => (p.L === baseLevel ? -1e12 : 0) + p.dist - ((q.L === baseLevel ? -1e12 : 0) + q.dist));
-    for (const t of wanted) { if (loading >= MAX_LOADS) break; request(t.L, t.x, t.y, t.key); }
-    // Draw coarse to fine; finer tiles cover coarser ones as they arrive.
+    if (loading < MAX_LOADS) {
+      wanted.sort((p, q) => p.dist - q.dist);
+      for (const t of wanted) { if (loading >= MAX_LOADS) break; request(t.L, t.x, t.y, t.key); }
+    }
+    // Draw coarse to fine (the base, then the last three levels); finer tiles
+    // cover coarser ones as they arrive.
     used = 0;
     const now = performance.now();
     for (let L = baseLevel; L <= Lt; L++) {
+      if (L !== baseLevel && L < Lt - 2) continue;
       visibleTiles(L, (x, y, a, b, c, d) => {
         const e = cache.get(`${L}-${x}-${y}`);
         if (e?.state !== 'ready') return;
@@ -226,14 +236,13 @@ export function createGigapixelScene(ctx) {
     }
     for (let i = used; i < POOL; i++) pool[i].visible = false;
     evict();
-    // Header: how much of the image you are looking at.
-    const shown = Math.min(view.vw * (view.vw / aspect) / (img.w * img.h), 1);
-    const mag = Math.max(SCREEN_PX / view.vw * Math.max(img.w, img.h * aspect) / SCREEN_PX, 1);
-    statusText = shown >= 0.6 ? `${img.title} · the whole image` : `${img.title} · showing ${shown < 0.01 ? (shown * 100).toFixed(2) : (shown * 100).toFixed(1)}% of it · ${mag.toFixed(mag < 10 ? 1 : 0)}× zoom`;
+    const zoom = fitPpr() / view.ppr;
+    const deg = Math.round(arc * 180 / Math.PI);
+    statusText = zoom < 1.05 ? `${img.title} · the whole image` : `${img.title} · ${zoom.toFixed(zoom < 10 ? 1 : 0)}× zoom · screen ${deg}° wide`;
   }
 
   // Pan and zoom by grabbing the image. Points are hand/controller positions in
-  // world space; directions from your head say where on the screen they are.
+  // world space; their directions from your head say where on the screen they are.
   const tmp = new THREE.Vector3(), headL = new THREE.Vector3();
   let grab = null;
   function dirAngles(p, head) {
@@ -244,28 +253,26 @@ export function createGigapixelScene(ctx) {
   }
   function handleGrab(points, head, start) {
     if (start || !grab || grab.n !== points.length) {
-      grab = points.length ? { n: points.length, view: { ...view }, a: points.map((p) => dirAngles(p, head)), d: points.length > 1 ? points[0].distanceTo(points[1]) : 1, p: points.map((p) => p.clone()) } : null;
+      grab = points.length ? { n: points.length, view: { ...view }, a: points.map((p) => dirAngles(p, head)), d: points.length > 1 ? points[0].distanceTo(points[1]) : 1 } : null;
       return;
     }
     const v0 = grab.view;
-    const vh0 = v0.vw / aspect;
     if (points.length === 1) {
       const a = dirAngles(points[0], head), a0 = grab.a[0];
-      view.cx = v0.cx + (a0.yaw - a.yaw) / ARC * v0.vw;
-      view.cy = v0.cy - (a0.pitch - a.pitch) / ARCV * vh0;
+      view.cx = v0.cx + (a0.yaw - a.yaw) * v0.ppr;
+      view.cy = v0.cy + (Math.tan(a.pitch) - Math.tan(a0.pitch)) * v0.ppr;
     } else {
-      const k = grab.d / Math.max(points[0].distanceTo(points[1]), 0.005);
-      view.vw = v0.vw * k;
+      view.ppr = v0.ppr * grab.d / Math.max(points[0].distanceTo(points[1]), 0.005);
       clampView();
       const mid = (arr) => ({ yaw: (arr[0].yaw + arr[1].yaw) / 2, pitch: (arr[0].pitch + arr[1].pitch) / 2 });
       const m0 = mid(grab.a), m = mid(points.map((p) => dirAngles(p, head)));
       // Keep the image point that was between your hands between them.
-      const ax = v0.cx + m0.yaw / ARC * v0.vw, ay = v0.cy - m0.pitch / ARCV * vh0;
-      view.cx = ax - m.yaw / ARC * view.vw;
-      view.cy = ay + m.pitch / ARCV * (view.vw / aspect);
+      const ax = v0.cx + m0.yaw * v0.ppr, ay = v0.cy - Math.tan(m0.pitch) * v0.ppr;
+      view.cx = ax - m.yaw * view.ppr;
+      view.cy = ay + Math.tan(m.pitch) * view.ppr;
     }
   }
-  function zoomBy(k) { view.vw *= k; }
+  function zoomBy(k) { view.ppr *= k; }
 
   setImage(0);
 
@@ -283,18 +290,20 @@ export function createGigapixelScene(ctx) {
     labels: [],
     guides: new THREE.Group(),
     foveation: 0.33,
-    objectsCaption: 'Image',
     bloom: { strength: 0, threshold: 1 },
     get statusTitle() { return statusText; },
     handleGrab,
     zoomBy,
     update() { update(); },
     objects: [
-      { id: 'prev', label: 'Previous', icon: 'prev', run: () => setImage(imageIndex - 1) },
-      { id: 'next', label: 'Next image', icon: 'next', run: () => setImage(imageIndex + 1) },
-      { id: 'in', label: 'Zoom in', icon: 'zoomin', run: () => zoomBy(0.5) },
-      { id: 'out', label: 'Zoom out', icon: 'zoomout', run: () => zoomBy(2) },
-      { id: 'fit', label: 'Whole image', icon: 'fit', run: () => fit() },
+      ...GIGAPIXEL_IMAGES.map((im, i) => ({
+        id: im.id, label: im.short || im.title, group: 'Images', perRow: 5,
+        thumb: `${im.base.replace('zoomable/', 'thumb300y/')}${im.id}.jpg`,
+        run: () => setImage(i), active: () => imageIndex === i,
+      })),
+      { id: 'out', label: 'Zoom out', icon: 'zoomout', group: 'View', run: () => zoomBy(1.6) },
+      { id: 'in', label: 'Zoom in', icon: 'zoomin', group: 'View', run: () => zoomBy(1 / 1.6) },
+      { id: 'fit', label: 'Whole image', icon: 'fit', group: 'View', run: () => fit() },
     ],
   };
   return scene;
