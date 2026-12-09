@@ -3,24 +3,24 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=19';
-import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=19';
+} from './bodies.js?v=20';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=20';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
   makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
-} from './materials.js?v=19';
-import { Button, Card, TextPanel, makeLabel } from './ui.js?v=19';
-import { Bloom } from './bloom.js?v=19';
-import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=19';
-import { createGalaxyScene } from './scenes/galaxy.js?v=19';
-import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=19';
-import { createAndromedaScene } from './scenes/andromeda.js?v=19';
-import { createSupernovaScene } from './scenes/supernova.js?v=19';
-import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=19';
-import { createSunScene, drawSunThumb } from './scenes/sun.js?v=19';
-import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=19';
-import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=19';
+} from './materials.js?v=20';
+import { Button, Card, TextPanel, makeLabel } from './ui.js?v=20';
+import { Bloom } from './bloom.js?v=20';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=20';
+import { createGalaxyScene } from './scenes/galaxy.js?v=20';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=20';
+import { createAndromedaScene } from './scenes/andromeda.js?v=20';
+import { createSupernovaScene } from './scenes/supernova.js?v=20';
+import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=20';
+import { createSunScene, drawSunThumb } from './scenes/sun.js?v=20';
+import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=20';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=20';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
@@ -755,10 +755,14 @@ function updateFps(dt) {
   fpsStats.worst = Math.max(fpsStats.worst, dt);
   if (fpsStats.t >= 0.5) {
     const fps = fpsStats.frames / fpsStats.t;
+    // Per eye. A projection layer says how its eyes are packed; a WebGL layer
+    // holds both side by side.
     const layer = renderer.xr.getBaseLayer?.();
-    const w = layer?.textureWidth ?? layer?.framebufferWidth, h = layer?.textureHeight ?? layer?.framebufferHeight;
-    // A projection layer's texture is per eye; a WebGL layer holds both eyes side by side.
-    const eye = w ? (layer.textureWidth ? `${w}×${h}` : `${Math.round(w / 2)}×${h}`) : 'n/a';
+    let w = layer?.textureWidth ?? layer?.framebufferWidth, h = layer?.textureHeight ?? layer?.framebufferHeight;
+    const packing = layer?.textureWidth ? layer.layout : 'stereo-left-right';
+    if (packing === 'stereo-left-right') w /= 2;
+    else if (packing === 'stereo-top-bottom') h /= 2;
+    const eye = w ? `${Math.round(w)}×${Math.round(h)}` : 'n/a';
     const hz = renderer.xr.getSession()?.frameRate;
     fpsPanel.setLines([
       { text: `${fps.toFixed(1)} fps  ${(1000 / fps).toFixed(1)} ms  (worst ${(fpsStats.worst * 1000).toFixed(0)})`, size: 0.3, weight: 700, color: fps < (hz || 72) * 0.92 ? '#ffb070' : '#bff0c8' },

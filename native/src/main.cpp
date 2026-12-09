@@ -323,9 +323,11 @@ struct App {
   bool menuPosInit = false;
 
   // Defaults chosen for looks: SpaceWarp is opt-in.
-  bool spaceWarp = false, high = false, ptOn = true, hud = true;
+  // SpaceWarp on at 90 Hz: a locked 45 fps (the browser's rate) with the
+  // in-between frames synthesised, at the browser's eye-buffer size.
+  bool spaceWarp = true, high = false, ptOn = true, hud = true;
   int foveLevel = 1;  // 0 off, 1 low, 2 medium, 3 high
-  int scaleIndex = 1;
+  int scaleIndex = 2;
   bool pendingResize = false;
   double lastDt = 1.0 / 72.0;
 
@@ -567,7 +569,10 @@ static bool createSwapchain(App& app, Swapchain& sc, int64_t format, uint32_t w,
   return true;
 }
 
-static const float SCALES[] = {1.0f, 1.25f, 1.5f};
+// Eye-buffer widths (height follows the runtime's aspect). 2100 matches the
+// browser build on Quest 3 (1.25x its default).
+static const int WIDTHS[] = {1680, 1920, 2100, 2400};
+static const int WIDTH_COUNT = 4;
 static const char* FOVE_NAMES[] = {"off", "low", "medium", "high"};
 
 static void applyFoveation(App& app) {
@@ -598,14 +603,14 @@ static void createColorSwapchains(App& app) {
     if (app.color[e].handle) xrDestroySwapchain(app.color[e].handle);
     app.color[e] = Swapchain();
     const XrViewConfigurationView& vc = app.viewConfig[e];
-    float k = SCALES[app.scaleIndex];
-    uint32_t w = (uint32_t)(vc.recommendedImageRectWidth * k + 0.5f), h = (uint32_t)(vc.recommendedImageRectHeight * k + 0.5f);
+    float k = (float)WIDTHS[app.scaleIndex] / vc.recommendedImageRectWidth;
+    uint32_t w = (uint32_t)WIDTHS[app.scaleIndex], h = (uint32_t)(vc.recommendedImageRectHeight * k + 0.5f);
     if (w > vc.maxImageRectWidth) w = vc.maxImageRectWidth;
     if (h > vc.maxImageRectHeight) h = vc.maxImageRectHeight;
     createSwapchain(app, app.color[e], app.colorFormat, w, h,
                     XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT,
                     app.extFoveation ? &fov : nullptr);
-    LOG("eye buffer %ux%u (%.2fx)", w, h, k);
+    LOG("eye buffer %ux%u (%.2fx recommended)", w, h, k);
   }
   if (app.fove[0]) applyFoveation(app);
 }
@@ -689,10 +694,12 @@ static bool initSession(App& app) {
     app.xrEnumerateDisplayRefreshRatesFB(app.session, 0, &n, nullptr);
     app.refreshRates.resize(n);
     app.xrEnumerateDisplayRefreshRatesFB(app.session, n, &n, app.refreshRates.data());
-    // Start at 72 Hz: with SpaceWarp the ray tracer only has to hit 36.
+    // Start at 90 Hz (SpaceWarp: 45 fps rendered), else 72.
     app.refreshIndex = 0;
     for (uint32_t i = 0; i < n; i++)
       if (app.refreshRates[i] > 71.5f && app.refreshRates[i] < 72.5f) app.refreshIndex = (int)i;
+    for (uint32_t i = 0; i < n; i++)
+      if (app.refreshRates[i] > 89.5f && app.refreshRates[i] < 90.5f) app.refreshIndex = (int)i;
   }
 
   if (app.extHands) {
@@ -858,7 +865,7 @@ static void doSetting(App& app, int which, const M4& head) {
     case SET_QUALITY: app.high = !app.high; break;
     case SET_PASSTHROUGH: if (app.ptLayer) { app.ptOn = !app.ptOn; applyPassthrough(app); } break;
     case SET_FOVEATION: if (app.extFoveation) { app.foveLevel = (app.foveLevel + 1) % 4; applyFoveation(app); } break;
-    case SET_RESOLUTION: app.scaleIndex = (app.scaleIndex + 1) % 3; app.pendingResize = true; break;
+    case SET_RESOLUTION: app.scaleIndex = (app.scaleIndex + 1) % WIDTH_COUNT; app.pendingResize = true; break;
     case SET_REFRESH:
       if (!app.refreshRates.empty()) {
         app.refreshIndex = (app.refreshIndex + 1) % (int)app.refreshRates.size();
@@ -884,7 +891,7 @@ static std::string settingLabel(App& app, int which) {
     case SET_QUALITY: snprintf(b, sizeof b, "Quality %s", app.high ? "HIGH" : "std"); break;
     case SET_PASSTHROUGH: snprintf(b, sizeof b, "Passthru %s", app.ptLayer ? (app.ptOn ? "ON" : "off") : "n/a"); break;
     case SET_FOVEATION: snprintf(b, sizeof b, "Foveat %s", app.extFoveation ? FOVE_NAMES[app.foveLevel] : "n/a"); break;
-    case SET_RESOLUTION: snprintf(b, sizeof b, "Res %.2fx", SCALES[app.scaleIndex]); break;
+    case SET_RESOLUTION: snprintf(b, sizeof b, "Res %d px", WIDTHS[app.scaleIndex]); break;
     case SET_REFRESH: snprintf(b, sizeof b, "Display %.0f Hz", currentHz(app)); break;
     case SET_RECENTER: snprintf(b, sizeof b, "Recenter"); break;
     default: snprintf(b, sizeof b, "Stats %s", app.hud ? "ON" : "off"); break;
@@ -1223,14 +1230,14 @@ static void buildOverlay(App& app, std::vector<FlatVertex>& out, const M4& head)
            "App fps   %.1f\n"
            "GPU       %s\n"
            "Display   %s   [L grip]\n"
-           "Res       %.2fx  %dx%d   [L stick click]\n"
+           "Res       %dx%d   [L stick click]\n"
            "SpaceWarp %s   [R trigger]\n"
            "Quality   %s   [A]\n"
            "Passthru  %s   [B]\n"
            "Foveation %s   [L trigger]\n"
            "Recenter [X]  Hide [Y]\n"
            "Grab: R grip  Scale: R stick",
-           app.fps, gpu, rr, SCALES[app.scaleIndex], app.color[0].width, app.color[0].height, app.extSpaceWarp ? (app.spaceWarp ? "ON" : "off") : "n/a", app.high ? "HIGH" : "standard",
+           app.fps, gpu, rr, app.color[0].width, app.color[0].height, app.extSpaceWarp ? (app.spaceWarp ? "ON" : "off") : "n/a", app.high ? "HIGH" : "standard",
            app.ptLayer ? (app.ptOn ? "ON" : "off") : "n/a", app.extFoveation ? FOVE_NAMES[app.foveLevel] : "n/a");
 
   // Panel above the left controller, tilted towards your eyes.

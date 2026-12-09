@@ -46,12 +46,12 @@ Hand tracking must be on in the headset: Settings → Movement tracking → Hand
 
 | Input | Action |
 |---|---|
-| Right trigger | SpaceWarp on / off (off by default) |
+| Right trigger | SpaceWarp on / off (on by default: 90 Hz display, 45 fps rendered) |
 | A | Quality: Standard (Quest) / High (the PC VR ray tracer, 4 rays per pixel) |
 | B | Passthrough on / off |
 | Left trigger | Foveation: off / low / medium / high (low by default) |
-| Left stick click | Resolution: 1.0× / 1.25× / 1.5× of the headset's recommended size (1.25× by default, like the web build) |
-| Left grip | Cycle display refresh rate |
+| Left stick click | Eye-buffer width: 1680 / 1920 / 2100 / 2400 px (2100 by default, the same as the web build) |
+| Left grip | Cycle display refresh rate (90 Hz by default) |
 | X | Recenter |
 | Y | Show / hide the stats panel (above the left controller) |
 | Right grip | Grab and move |
