@@ -3,24 +3,24 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=21';
-import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=21';
+} from './bodies.js?v=22';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=22';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
   makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
-} from './materials.js?v=21';
-import { Button, Card, TextPanel, makeLabel } from './ui.js?v=21';
-import { Bloom } from './bloom.js?v=21';
-import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=21';
-import { createGalaxyScene } from './scenes/galaxy.js?v=21';
-import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=21';
-import { createAndromedaScene } from './scenes/andromeda.js?v=21';
-import { createSupernovaScene } from './scenes/supernova.js?v=21';
-import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=21';
-import { createSunScene, drawSunThumb } from './scenes/sun.js?v=21';
-import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=21';
-import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=21';
+} from './materials.js?v=22';
+import { Button, Card, TextPanel, makeLabel } from './ui.js?v=22';
+import { Bloom } from './bloom.js?v=22';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=22';
+import { createGalaxyScene } from './scenes/galaxy.js?v=22';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=22';
+import { createAndromedaScene } from './scenes/andromeda.js?v=22';
+import { createSupernovaScene } from './scenes/supernova.js?v=22';
+import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=22';
+import { createSunScene, drawSunThumb } from './scenes/sun.js?v=22';
+import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=22';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=22';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
@@ -58,10 +58,15 @@ const STANDALONE_PARAM = new URLSearchParams(location.search).get('standalone');
 const IS_STANDALONE = STANDALONE_PARAM ? STANDALONE_PARAM === '1' : /OculusBrowser|Quest|Pico|Wolvic/i.test(navigator.userAgent);
 let sessionMode = null; // 'immersive-ar' | 'immersive-vr' while in a session
 
+// Graphics settings chosen on the landing page, kept on this device.
+// Each is 'auto' (the default for this device) or a fixed value.
+const GFX_KEY = 'astro-gfx';
+const gfx = (() => { try { return JSON.parse(localStorage.getItem(GFX_KEY)) || {}; } catch { return {}; } })();
+
 // Graphics quality: 'high' where a PC GPU renders (PC VR, desktop preview),
 // 'standard' on the headset's own chip. ?quality=high|standard overrides.
 const QUALITY = (() => {
-  const q = new URLSearchParams(location.search).get('quality');
+  const q = new URLSearchParams(location.search).get('quality') || gfx.quality;
   return q === 'high' || q === 'standard' ? q : (IS_STANDALONE ? 'standard' : 'high');
 })();
 const HIGH = QUALITY === 'high';
@@ -70,7 +75,8 @@ const HIGH = QUALITY === 'high';
 const bloom = new Bloom(renderer, scene);
 {
   const b = new URLSearchParams(location.search).get('bloom');
-  bloom.enabled = b === '1' ? true : b === '0' ? false : HIGH;
+  const pick = b ?? (gfx.bloom === 'on' ? '1' : gfx.bloom === 'off' ? '0' : null);
+  bloom.enabled = pick === '1' ? true : pick === '0' ? false : HIGH;
 }
 scene.background = SPACE_BG;
 
@@ -1080,6 +1086,7 @@ applyPassthrough();
 
 // Foveation only pays on the headset's own GPU; a PC renders everything sharp.
 function foveationFor(sc) {
+  if (gfx.foveation != null && gfx.foveation !== 'auto') return Number(gfx.foveation);
   return IS_STANDALONE ? (sc.foveation ?? 0.5) : 0;
 }
 
@@ -1116,7 +1123,7 @@ async function startXR(mode) {
     xrLog('session granted');
     sessionMode = mode;
     session.addEventListener('end', onSessionEnd);
-    renderer.xr.setFramebufferScaleFactor(IS_STANDALONE ? 1.25 : 1.0);
+    renderer.xr.setFramebufferScaleFactor(gfx.resolution && gfx.resolution !== 'auto' ? Number(gfx.resolution) : (IS_STANDALONE ? 1.25 : 1.0));
     // Chrome's WebXR Layers path freezes some PC runtimes ("page isn't
     // responding" on entering VR). On a PC, hide it while three.js sets up,
     // so it uses a classic XRWebGLLayer. ?xrlayers=1 keeps layers.
@@ -1436,6 +1443,20 @@ renderer.setAnimationLoop(() => {
 }
 
 rebuildOrbits(jd);
+
+// Graphics settings on the landing page. Resolution applies the next time you
+// enter; quality rebuilds the scenes, so it reloads the page.
+for (const sel of document.querySelectorAll('#gfx select')) {
+  const key = sel.dataset.key;
+  sel.value = gfx[key] ?? 'auto';
+  sel.addEventListener('change', () => {
+    gfx[key] = sel.value;
+    try { localStorage.setItem(GFX_KEY, JSON.stringify(gfx)); } catch {}
+    if (key === 'quality') location.reload();
+    if (key === 'bloom') bloom.enabled = sel.value === 'on' ? true : sel.value === 'off' ? false : HIGH;
+    if (key === 'foveation' && renderer.xr.isPresenting) renderer.xr.setFoveation(foveationFor(activeScene));
+  });
+}
 
 // Landing-page scene chips mirror the in-headset picker.
 const chips = document.getElementById('scene-chips');

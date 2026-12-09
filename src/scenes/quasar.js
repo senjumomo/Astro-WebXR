@@ -8,7 +8,7 @@
 // quasar's engine.
 
 import * as THREE from 'three';
-import { makeBlackHole, QUASAR_DISK } from './blackhole.js?v=21';
+import { makeBlackHole, QUASAR_DISK } from './blackhole.js?v=22';
 
 const S = 0.011;           // metres per Schwarzschild radius
 const JET = 0.72;          // jet length (m)

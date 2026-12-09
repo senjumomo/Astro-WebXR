@@ -63,3 +63,6 @@ dd { margin: 0; color: #a9b2cc; }
 }
 #scene-chips button:hover { background: rgba(255,255,255,0.12); }
 #scene-chips button.active { background: rgba(255,179,71,0.18); color: #ffd27a; border-color: rgba(255,179,71,0.6); }
+#gfx label { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 6px 0; font-size: 13px; }
+#gfx select { background: #1a1f33; color: #e6e9f5; border: 1px solid #3a4260; border-radius: 6px; padding: 4px 6px; font: inherit; }
+#gfx .hint { font-size: 11px; color: #8a93ad; margin: 6px 0 0; }
