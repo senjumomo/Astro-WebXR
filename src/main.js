@@ -3,24 +3,24 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=22';
-import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=22';
+} from './bodies.js?v=23';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=23';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
   makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
-} from './materials.js?v=22';
-import { Button, Card, TextPanel, makeLabel } from './ui.js?v=22';
-import { Bloom } from './bloom.js?v=22';
-import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=22';
-import { createGalaxyScene } from './scenes/galaxy.js?v=22';
-import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=22';
-import { createAndromedaScene } from './scenes/andromeda.js?v=22';
-import { createSupernovaScene } from './scenes/supernova.js?v=22';
-import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=22';
-import { createSunScene, drawSunThumb } from './scenes/sun.js?v=22';
-import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=22';
-import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=22';
+} from './materials.js?v=23';
+import { Button, Card, TextPanel, GlassPanel, makeLabel } from './ui.js?v=23';
+import { Bloom } from './bloom.js?v=23';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=23';
+import { createGalaxyScene } from './scenes/galaxy.js?v=23';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=23';
+import { createAndromedaScene } from './scenes/andromeda.js?v=23';
+import { createSupernovaScene } from './scenes/supernova.js?v=23';
+import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=23';
+import { createSunScene, drawSunThumb } from './scenes/sun.js?v=23';
+import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=23';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=23';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
@@ -576,7 +576,7 @@ function changeSpeed(step) {
 }
 function setPaused(v) {
   paused = v;
-  buttons.pause.set({ label: paused ? 'Play' : 'Pause', active: paused });
+  buttons.pause.set({ label: paused ? 'Play' : 'Pause', icon: paused ? 'play' : 'pause', active: paused });
 }
 
 // ---------------------------------------------------------------------------
@@ -699,7 +699,8 @@ function showScene(next, id) {
   next.labelGroup.visible = true;
   for (const c of cards) c.set({ active: c.sceneId === id });
   document.querySelectorAll('[data-scene]').forEach((el) => el.classList.toggle('active', el.dataset.scene === id));
-  buttons.today.set({ label: next.timeBased ? 'Today' : (next.action?.label ?? '—') });
+  buttons.today.set({ label: next.timeBased ? 'Today' : (next.action?.label ?? '—'), icon: next.timeBased ? 'today' : 'action', disabled: !next.timeBased && !next.action });
+  layoutPanel(next);
   next.onEnter?.();
   statusKey = '';
   pickerOpen(false);
@@ -715,33 +716,91 @@ function showScene(next, id) {
 
 const controlPanel = new THREE.Group();
 scene.add(controlPanel);
-const statusPanel = new TextPanel(0.382, 0.056);
-statusPanel.mesh.position.y = 0.05;
+
+// Layout, in metres. The panel is one frosted card: a header with the scene
+// and what is happening, a time strip, view toggles, and (in scenes that have
+// them) things you can add.
+const PANEL_W = 0.4, PAD = 0.012, GAP = 0.008, ROW_H = 0.05, HEAD_H = 0.05, CAPTION_H = 0.016, PANEL_TOP = 0.085;
+const glass = new GlassPanel(PANEL_W, 0.2);
+controlPanel.add(glass.mesh);
+const statusPanel = new TextPanel(0.37, HEAD_H);
 controlPanel.add(statusPanel.mesh);
 
 let labelsOn = true;
 let guidesOn = true;
+const tileW = (n) => (PANEL_W - PAD * 2 - GAP * (n - 1)) / n;
 const buttons = {
-  slower: new Button('Slower', () => changeSpeed(-1), 0.09),
-  pause: new Button('Pause', () => setPaused(!paused), 0.09),
-  faster: new Button('Faster', () => changeSpeed(1), 0.09),
-  today: new Button('Today', () => { if (activeScene.timeBased) jd = dateToJD(Date.now()); else activeScene.action?.run(); }, 0.09),
-  scenes: new Button('Scenes', () => pickerOpen(!picker.visible)),
-  labels: new Button('Labels', () => { labelsOn = !labelsOn; buttons.labels.set({ active: labelsOn }); }),
-  guides: new Button('Guides', () => { guidesOn = !guidesOn; buttons.guides.set({ active: guidesOn }); }),
-  recenter: new Button('Recenter', () => recenter()),
-  passthrough: new Button('Passthru', () => setPassthrough(!passthroughOn)),
+  slower: new Button('Slower', () => changeSpeed(-1), tileW(4), ROW_H, 'slower'),
+  pause: new Button('Pause', () => setPaused(!paused), tileW(4), ROW_H, 'pause'),
+  faster: new Button('Faster', () => changeSpeed(1), tileW(4), ROW_H, 'faster'),
+  today: new Button('Today', () => { if (activeScene.timeBased) jd = dateToJD(Date.now()); else activeScene.action?.run(); }, tileW(4), ROW_H, 'today'),
+  scenes: new Button('Scenes', () => pickerOpen(!picker.visible), tileW(5), ROW_H, 'scenes'),
+  labels: new Button('Labels', () => { labelsOn = !labelsOn; buttons.labels.set({ active: labelsOn }); }, tileW(5), ROW_H, 'labels'),
+  guides: new Button('Guides', () => { guidesOn = !guidesOn; buttons.guides.set({ active: guidesOn }); }, tileW(5), ROW_H, 'guides'),
+  passthrough: new Button('Passthru', () => setPassthrough(!passthroughOn), tileW(5), ROW_H, 'passthrough'),
+  recenter: new Button('Recenter', () => recenter(), tileW(5), ROW_H, 'recenter'),
 };
 buttons.labels.set({ active: true });
 buttons.guides.set({ active: true });
-[buttons.slower, buttons.pause, buttons.faster, buttons.today].forEach((b, i) => {
-  b.mesh.position.set(-0.1425 + i * 0.095, 0, 0);
-  controlPanel.add(b.mesh);
-});
-[buttons.scenes, buttons.labels, buttons.guides, buttons.recenter, buttons.passthrough].forEach((b, i) => {
-  b.mesh.position.set(-0.152 + i * 0.076, -0.038, 0);
-  controlPanel.add(b.mesh);
-});
+const timeRow = [buttons.slower, buttons.pause, buttons.faster, buttons.today];
+const viewRow = [buttons.scenes, buttons.labels, buttons.guides, buttons.passthrough, buttons.recenter];
+for (const b of [...timeRow, ...viewRow]) controlPanel.add(b.mesh);
+
+// Scene objects row: built per scene from scene.objects.
+const objectRow = new THREE.Group();
+controlPanel.add(objectRow);
+const objectButtons = new Map(); // scene -> [{ button, obj }]
+function objectButtonsFor(sc) {
+  if (!sc.objects?.length) return [];
+  if (!objectButtons.has(sc)) {
+    const n = Math.max(sc.objects.length, 4);
+    objectButtons.set(sc, sc.objects.map((obj) => {
+      const button = new Button(obj.label, () => obj.run(), tileW(n), ROW_H, obj.icon);
+      buttonList.push(button);
+      buttonMeshes.push(button.mesh);
+      return { button, obj };
+    }));
+  }
+  return objectButtons.get(sc);
+}
+
+function placeRow(row, y) {
+  const n = row.length;
+  const w = tileW(Math.max(n, row === timeRow ? 4 : n));
+  row.forEach((b, i) => b.mesh.position.set(-PANEL_W / 2 + PAD + w / 2 + i * (w + GAP), y, 0));
+}
+function layoutPanel(sc) {
+  let y = PANEL_TOP - PAD;
+  statusPanel.mesh.position.set(0, y - HEAD_H / 2, 0.001);
+  y -= HEAD_H + GAP;
+  placeRow(timeRow, y - ROW_H / 2);
+  y -= ROW_H + GAP;
+  placeRow(viewRow, y - ROW_H / 2);
+  y -= ROW_H;
+  const captions = [];
+  objectRow.clear();
+  const objs = objectButtonsFor(sc);
+  objectRow.visible = objs.length > 0;
+  if (objs.length) {
+    y -= GAP;
+    captions.push({ text: 'Add to the scene', y: PANEL_TOP - (y - CAPTION_H / 2) });
+    y -= CAPTION_H;
+    const row = objs.map((o) => o.button);
+    for (const b of row) objectRow.add(b.mesh);
+    placeRow(row, y - ROW_H / 2);
+    y -= ROW_H;
+  }
+  y -= PAD;
+  const h = PANEL_TOP - y;
+  glass.resize(PANEL_W, h);
+  glass.mesh.position.set(0, PANEL_TOP - h / 2, -0.002);
+  glass.set({ accent: sc.accent || '#9fc2ff', captions });
+}
+function syncObjectButtons() {
+  for (const { button, obj } of objectButtonsFor(activeScene)) {
+    button.set({ active: !!(obj.active?.() || obj.busy?.()) });
+  }
+}
 
 // Frame-rate readout in the headset (hide with ?fps=0). It trails your gaze at
 // the lower left so you can watch a scene and read it at the same time.
@@ -795,6 +854,9 @@ const pickerTitle = new TextPanel(0.33, 0.03);
 pickerTitle.setLines([{ text: 'Choose a scene', size: 0.55, weight: 700 }], { background: null });
 pickerTitle.mesh.position.set(0, 0.33, 0.002);
 picker.add(pickerTitle.mesh);
+const pickerGlass = new GlassPanel(0.45, 0.27);
+pickerGlass.mesh.position.set(0, 0.225, -0.001);
+picker.add(pickerGlass.mesh);
 const cards = SCENE_LIST.map((entry, i) => {
   const info = SCENE_INFO[entry.id];
   const card = new Card(info, () => setScene(entry.id));
@@ -825,13 +887,16 @@ function updateStatus() {
   } else {
     title = sc.statusTitle || sc.title;
   }
+  syncObjectButtons();
   const key = title + speedText;
   if (key === statusKey) return;
   statusKey = key;
+  // Small line: the scene and the clock. Big line: the date, or what is happening.
+  const long = title.length > 34;
   statusPanel.setLines([
-    { text: title, size: 0.36, weight: 700, gap: 0.02 },
-    { text: speedText, size: 0.24, color: paused ? '#ffd27a' : '#9fc2ff' },
-  ]);
+    { text: `${sc.title.toUpperCase()}  ·  ${speedText}`, size: 0.2, weight: 700, color: paused ? '#ffd27a' : sc.accent || '#9fc2ff', gap: 0.04 },
+    { text: title, size: long ? 0.24 : 0.34, weight: 700 },
+  ], { align: 'left', background: null });
 }
 
 // ---------------------------------------------------------------------------
@@ -1340,12 +1405,44 @@ function updateOverlays(dt) {
     v.copy(system.position).addScaledVector(w, sc.radius * s * 0.75);
     v.y = system.position.y - (sc.placement === 'table' ? 0.06 : sc.radius * s * 0.75);
   }
-  if (panelSnap || panelTarget.distanceTo(v) > 0.2) panelTarget.copy(v);
-  if (panelSnap) { controlPanel.position.copy(panelTarget); panelSnap = false; }
-  else controlPanel.position.lerp(panelTarget, 1 - Math.exp(-dt * 3));
+  // Hands: turn your left palm towards you and the panel comes to your hand.
+  const wrist = renderer.xr.isPresenting ? leftPalmUp() : null;
+  if (wrist) {
+    // Above the hand, smaller, picked from the other hand's ray.
+    panelTarget.copy(wrist).add(v.set(0, 0.14, 0));
+    controlPanel.position.lerp(panelTarget, wasOnWrist ? 1 - Math.exp(-dt * 12) : 1);
+    controlPanel.scale.setScalar(0.75);
+    wasOnWrist = true;
+  } else {
+    if (wasOnWrist) { panelSnap = true; wasOnWrist = false; }
+    controlPanel.scale.setScalar(1);
+    if (panelSnap || panelTarget.distanceTo(v) > 0.2) panelTarget.copy(v);
+    if (panelSnap) { controlPanel.position.copy(panelTarget); panelSnap = false; }
+    else controlPanel.position.lerp(panelTarget, 1 - Math.exp(-dt * 3));
+  }
   controlPanel.lookAt(camPos);
 }
 const panelTarget = new THREE.Vector3();
+let wasOnWrist = false;
+let palmUp = false;
+const hands = [0, 1].map((i) => { const h = renderer.xr.getHand(i); scene.add(h); return h; });
+const hA = new THREE.Vector3(), hB = new THREE.Vector3(), hW = new THREE.Vector3(), hN = new THREE.Vector3();
+// The left hand's wrist position while its palm faces you, else null.
+function leftPalmUp() {
+  const st = inputs.find((x) => x.source?.hand && x.source.handedness === 'left');
+  const j = st && hands[st.index].joints;
+  const wr = j?.wrist, ix = j?.['index-finger-metacarpal'], pk = j?.['pinky-finger-metacarpal'];
+  if (!wr || !ix || !pk || !wr.visible) { palmUp = false; return null; }
+  wr.getWorldPosition(hW);
+  ix.getWorldPosition(hA).sub(hW);
+  pk.getWorldPosition(hB).sub(hW);
+  hN.crossVectors(hA, hB).normalize();               // out of the left palm
+  const facing = hN.dot(hA.subVectors(camPos, hW).normalize());
+  // Hysteresis, and stay open while the other hand is pointing at it.
+  if (!palmUp && facing > 0.55) palmUp = true;
+  else if (palmUp && facing < 0.25 && hoveredButtons.size === 0) palmUp = false;
+  return palmUp ? hW : null;
+}
 
 function updatePointers() {
   hoveredButtons.clear();

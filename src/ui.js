@@ -33,14 +33,59 @@ class CanvasPlane {
   commit() { this.texture.needsUpdate = true; }
 }
 
+// Simple line icons, drawn in a box of size s centred on (cx, cy).
+export function drawIcon(ctx, name, cx, cy, s, color) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(s / 24, s / 24);
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 2.2;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const tri = (x, dir) => { ctx.beginPath(); ctx.moveTo(x, -7); ctx.lineTo(x + 9 * dir, 0); ctx.lineTo(x, 7); ctx.closePath(); ctx.fill(); };
+  const circle = (x, y, r, fill) => { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); fill ? ctx.fill() : ctx.stroke(); };
+  switch (name) {
+    case 'slower': tri(1, -1); tri(10, -1); break;
+    case 'faster': tri(-10, 1); tri(-1, 1); break;
+    case 'play': tri(-4, 1.3); break;
+    case 'pause': ctx.fillRect(-7, -8, 5, 16); ctx.fillRect(2, -8, 5, 16); break;
+    case 'today': circle(0, 0, 9); ctx.beginPath(); ctx.moveTo(0, -5); ctx.lineTo(0, 0); ctx.lineTo(4, 3); ctx.stroke(); break;
+    case 'action': ctx.beginPath(); ctx.arc(0, 0, 8, -2.4, 2.2); ctx.stroke(); tri(5, 1); break;
+    case 'scenes': for (const [x, y] of [[-8, -8], [1, -8], [-8, 1], [1, 1]]) { ctx.beginPath(); ctx.roundRect(x, y, 7, 7, 1.5); ctx.fill(); } break;
+    case 'labels': ctx.beginPath(); ctx.moveTo(-9, -6); ctx.lineTo(3, -6); ctx.lineTo(9, 0); ctx.lineTo(3, 6); ctx.lineTo(-9, 6); ctx.closePath(); ctx.stroke(); circle(-4, 0, 1.6, true); break;
+    case 'guides': ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(0, -10); ctx.lineTo(0, 10); ctx.stroke(); ctx.setLineDash([]); ctx.beginPath(); ctx.ellipse(0, 0, 9, 3.5, 0, 0, Math.PI * 2); ctx.stroke(); break;
+    case 'passthrough': ctx.beginPath(); ctx.moveTo(-10, 0); ctx.quadraticCurveTo(0, -10, 10, 0); ctx.quadraticCurveTo(0, 10, -10, 0); ctx.stroke(); circle(0, 0, 3.2, true); break;
+    case 'recenter': circle(0, 0, 7); for (const a of [0, 1, 2, 3]) { ctx.save(); ctx.rotate(a * Math.PI / 2); ctx.beginPath(); ctx.moveTo(0, -11); ctx.lineTo(0, -5); ctx.stroke(); ctx.restore(); } circle(0, 0, 1.8, true); break;
+    case 'drop': {
+      ctx.beginPath();
+      for (let k = 0; k < 10; k++) { const r = k % 2 ? 2.6 : 6, a = -Math.PI / 2 + k * Math.PI / 5; ctx.lineTo(Math.cos(a) * r, -4 + Math.sin(a) * r); }
+      ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(0, 4); ctx.lineTo(0, 11); ctx.moveTo(-3, 8); ctx.lineTo(0, 11); ctx.lineTo(3, 8); ctx.stroke();
+      break;
+    }
+    case 'binary': circle(-5, 0, 5.5, true); circle(7, 0, 2.6); ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(3, -4, 5, -1); ctx.stroke(); break;
+    case 'orbit': ctx.beginPath(); ctx.ellipse(0, 0, 10, 5, -0.5, 0, Math.PI * 2); ctx.stroke(); ctx.beginPath(); ctx.ellipse(0, 0, 10, 5, 0.6, 0, Math.PI * 2); ctx.stroke(); circle(0, 0, 2.4, true); break;
+    case 'probe': ctx.beginPath(); ctx.moveTo(0, -5); ctx.lineTo(4, 0); ctx.lineTo(0, 5); ctx.lineTo(-4, 0); ctx.closePath(); ctx.fill(); ctx.beginPath(); ctx.arc(0, 0, 9, -0.7, 0.7); ctx.stroke(); ctx.beginPath(); ctx.arc(0, 0, 9, Math.PI - 0.7, Math.PI + 0.7); ctx.stroke(); break;
+    case 'clear': ctx.beginPath(); ctx.moveTo(-7, -7); ctx.lineTo(7, 7); ctx.moveTo(7, -7); ctx.lineTo(-7, 7); ctx.stroke(); break;
+    default: break;
+  }
+  ctx.restore();
+}
+
+// A rounded tile with an optional icon above its label. Hover lifts it towards
+// you; a press dips it.
 export class Button extends CanvasPlane {
-  constructor(label, action, widthM = 0.07, heightM = 0.032) {
-    super(widthM, heightM);
+  constructor(label, action, widthM = 0.07, heightM = 0.032, icon = null) {
+    super(widthM, heightM, 3000);
     this.label = label;
     this.action = action;
+    this.icon = icon;
     this.hovered = false;
     this.active = false;
+    this.disabled = false;
     this.flash = 0;
+    this.lift = 0;
     this.mesh.userData.button = this;
     this.draw();
   }
@@ -52,23 +97,36 @@ export class Button extends CanvasPlane {
   draw() {
     const { ctx, canvas } = this;
     const w = canvas.width, h = canvas.height;
+    const r = Math.min(w, h) * 0.24;
     ctx.clearRect(0, 0, w, h);
-    roundRect(ctx, 3, 3, w - 6, h - 6, h * 0.3);
-    ctx.fillStyle = this.flash > 0 ? 'rgba(255,214,120,0.95)'
-      : this.active ? 'rgba(80,150,255,0.85)'
-      : this.hovered ? 'rgba(70,80,110,0.95)' : 'rgba(22,26,40,0.85)';
+    roundRect(ctx, 4, 4, w - 8, h - 8, r);
+    if (this.flash > 0) ctx.fillStyle = 'rgba(255,214,140,0.95)';
+    else if (this.active) {
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, this.hovered ? 'rgba(120,180,255,0.98)' : 'rgba(92,156,255,0.95)');
+      g.addColorStop(1, this.hovered ? 'rgba(70,120,235,0.98)' : 'rgba(52,100,220,0.95)');
+      ctx.fillStyle = g;
+    } else ctx.fillStyle = this.hovered ? 'rgba(255,255,255,0.2)' : 'rgba(255,255,255,0.07)';
     ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = this.hovered ? 'rgba(255,255,255,0.9)' : 'rgba(255,255,255,0.25)';
+    ctx.lineWidth = this.hovered ? 5 : 3;
+    ctx.strokeStyle = this.hovered ? 'rgba(255,255,255,0.85)' : this.active ? 'rgba(170,205,255,0.6)' : 'rgba(255,255,255,0.14)';
     ctx.stroke();
-    ctx.fillStyle = this.flash > 0 ? '#1a1a1a' : '#fff';
-    ctx.font = `600 ${Math.round(h * 0.42)}px ${FONT}`;
+    const fg = this.flash > 0 ? '#1d1608' : this.disabled ? 'rgba(255,255,255,0.35)' : '#f4f6ff';
+    ctx.fillStyle = fg;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(this.label, w / 2, h / 2 + 2);
+    if (this.icon) {
+      drawIcon(ctx, this.icon, w / 2, h * 0.4, h * 0.36, fg);
+      ctx.font = `600 ${Math.round(h * 0.19)}px ${FONT}`;
+      ctx.fillText(this.label, w / 2, h * 0.78);
+    } else {
+      ctx.font = `600 ${Math.round(h * 0.38)}px ${FONT}`;
+      ctx.fillText(this.label, w / 2, h / 2 + 2);
+    }
     this.commit();
   }
   press() {
+    if (this.disabled) return;
     this.flash = 0.15;
     this.draw();
     this.action();
@@ -78,6 +136,70 @@ export class Button extends CanvasPlane {
       this.flash -= dt;
       if (this.flash <= 0) this.draw();
     }
+    const target = this.flash > 0 ? -0.5 : this.hovered ? 1 : 0;
+    this.lift += (target - this.lift) * Math.min(dt * 14, 1);
+    this.mesh.position.z = (this.baseZ ?? 0) + this.lift * 0.004;
+    this.mesh.scale.setScalar(1 + this.lift * 0.035);
+  }
+}
+
+// Frosted backing for a group of controls, with an accent line at the top.
+export class GlassPanel extends CanvasPlane {
+  constructor(widthM, heightM) {
+    super(widthM, heightM, 1500);
+    this.mesh.renderOrder = 19;
+    this.accent = '#9fc2ff';
+    this.captions = [];
+    this.draw();
+  }
+  resize(widthM, heightM) {
+    this.mesh.geometry.dispose();
+    this.mesh.geometry = new THREE.PlaneGeometry(widthM, heightM);
+    this.canvas.width = Math.round(widthM * 1500);
+    this.canvas.height = Math.round(heightM * 1500);
+    this.heightM = heightM;
+    this.texture.dispose();
+    this.texture = new THREE.CanvasTexture(this.canvas);
+    this.texture.colorSpace = THREE.SRGBColorSpace;
+    this.mesh.material.map = this.texture;
+    this.draw();
+  }
+  // captions: [{ text, y (metres from the top) }]
+  set(props) { Object.assign(this, props); this.draw(); }
+  draw() {
+    const { ctx, canvas } = this;
+    const w = canvas.width, h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    const r = Math.min(w, h) * 0.08;
+    roundRect(ctx, 4, 4, w - 8, h - 8, r);
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, 'rgba(30,36,58,0.9)');
+    g.addColorStop(1, 'rgba(12,15,26,0.92)');
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.stroke();
+    ctx.save();
+    roundRect(ctx, 4, 4, w - 8, h - 8, r);
+    ctx.clip();
+    ctx.fillStyle = this.accent;
+    ctx.globalAlpha = 0.9;
+    ctx.fillRect(0, 0, w, 6);
+    ctx.globalAlpha = 0.12;
+    const glow = ctx.createLinearGradient(0, 0, 0, h * 0.35);
+    glow.addColorStop(0, this.accent);
+    glow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, w, h * 0.35);
+    ctx.restore();
+    const pxPerM = canvas.width / (this.mesh.geometry.parameters.width);
+    ctx.font = `700 ${Math.round(0.0085 * pxPerM)}px ${FONT}`;
+    ctx.fillStyle = 'rgba(200,212,240,0.6)';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    for (const c of this.captions) ctx.fillText(c.text.toUpperCase(), 0.016 * pxPerM, c.y * pxPerM);
+    this.commit();
   }
 }
 

@@ -10,6 +10,7 @@
 // Units inside the shader: the Schwarzschild radius r_s = 1.
 
 import * as THREE from 'three';
+import { makeBlackHoleExtras } from './bhextras.js?v=23';
 
 const S = 0.03;          // metres per Schwarzschild radius
 const R_IN = 2.6;        // disk inner edge (r_s); the ISCO is 3 r_s
@@ -61,11 +62,16 @@ export function createBlackHoleScene(ctx) {
     pickMeshes: [],
     labels: [],
     guides,
-    statusTitle: 'Supermassive black hole',
+    get statusTitle() { return extras.narration || 'Supermassive black hole'; },
+    objects: null,
     update(dt, env) {
       hole.update(env);
+      extras.update(env);
     },
   };
+  // Things to add: a star to tear apart, a companion, orbiting stars, a probe.
+  const extras = makeBlackHoleExtras(ctx, { parent: tilt, uniforms: hole.uniforms, baseBright: GARGANTUA.bright });
+  scene.objects = extras.objects;
 
   const spots = [
     [new THREE.Vector3(0, -0.6 * S, 2.2 * S), {
