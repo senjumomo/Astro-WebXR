@@ -3,25 +3,25 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=27';
-import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=27';
+} from './bodies.js?v=28';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=28';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
   makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
-} from './materials.js?v=27';
-import { Button, Card, TextPanel, GlassPanel, makeLabel } from './ui.js?v=27';
-import { Bloom } from './bloom.js?v=27';
-import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=27';
-import { createGalaxyScene } from './scenes/galaxy.js?v=27';
-import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=27';
-import { createAndromedaScene } from './scenes/andromeda.js?v=27';
-import { createSupernovaScene } from './scenes/supernova.js?v=27';
-import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=27';
-import { createSunScene, drawSunThumb } from './scenes/sun.js?v=27';
-import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=27';
-import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=27';
-import { createGigapixelScene, drawGigapixelThumb } from './scenes/gigapixel.js?v=27';
+} from './materials.js?v=28';
+import { Button, Card, TextPanel, GlassPanel, makeLabel } from './ui.js?v=28';
+import { Bloom } from './bloom.js?v=28';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=28';
+import { createGalaxyScene } from './scenes/galaxy.js?v=28';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=28';
+import { createAndromedaScene } from './scenes/andromeda.js?v=28';
+import { createSupernovaScene } from './scenes/supernova.js?v=28';
+import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=28';
+import { createSunScene, drawSunThumb } from './scenes/sun.js?v=28';
+import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=28';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=28';
+import { createGigapixelScene, drawGigapixelThumb } from './scenes/gigapixel.js?v=28';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
@@ -1062,14 +1062,19 @@ function updateGamepads(dt) {
     const gp = st.source?.gamepad;
     if (!gp || st.source.hand) continue;
     const x = gp.axes[2] ?? 0, y = gp.axes[3] ?? 0;
-    if (!st.stickLatch && Math.abs(x) > 0.7) { st.stickLatch = true; changeSpeed(x > 0 ? 1 : -1); buzz(st, 0.3, 20); }
-    if (Math.abs(x) < 0.3) st.stickLatch = false;
-    if (Math.abs(y) > 0.2 && activeScene.zoomBy) {
-      activeScene.zoomBy(Math.exp(y * dt * 1.6));
-    } else if (Math.abs(y) > 0.2 && grabbers().length < 2) {
-      const s = THREE.MathUtils.clamp(system.scale.x * Math.exp(-y * dt * 1.2), 0.15, 8);
-      system.scale.setScalar(s);
-      resetGrab();
+    if (activeScene.panBy) {
+      // Image viewer: left stick pans, right stick zooms (forward = in).
+      const dead = (v) => (Math.abs(v) < 0.15 ? 0 : (v - Math.sign(v) * 0.15) / 0.85);
+      if (st.source.handedness === 'left') activeScene.panBy(dead(x) * dt * 1.4, dead(y) * dt * 1.4);
+      else activeScene.zoomBy(Math.exp(dead(y) * dt * 1.8));
+    } else {
+      if (!st.stickLatch && Math.abs(x) > 0.7) { st.stickLatch = true; changeSpeed(x > 0 ? 1 : -1); buzz(st, 0.3, 20); }
+      if (Math.abs(x) < 0.3) st.stickLatch = false;
+      if (Math.abs(y) > 0.2 && grabbers().length < 2) {
+        const s = THREE.MathUtils.clamp(system.scale.x * Math.exp(-y * dt * 1.2), 0.15, 8);
+        system.scale.setScalar(s);
+        resetGrab();
+      }
     }
     const a = !!gp.buttons[4]?.pressed, b = !!gp.buttons[5]?.pressed;
     if (a && !st.prevA) buttons.labels.press();

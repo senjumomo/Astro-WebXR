@@ -7,7 +7,7 @@
 // apart to zoom; thumbstick or mouse wheel to zoom; the menu has the rest.
 
 import * as THREE from 'three';
-import { TextPanel } from '../ui.js?v=27';
+import { TextPanel } from '../ui.js?v=28';
 
 const HUBBLE = 'https://cdn.esahubble.org/archives/images/zoomable/';
 const WEBB = 'https://cdn.esawebb.org/archives/images/zoomable/';
@@ -273,6 +273,8 @@ export function createGigapixelScene(ctx) {
     }
   }
   function zoomBy(k) { view.ppr *= k; }
+  // Move the view by angles (rad): +x right, +y down.
+  function panBy(dx, dy) { view.cx += dx * view.ppr; view.cy += dy * view.ppr; }
 
   setImage(0);
 
@@ -294,6 +296,7 @@ export function createGigapixelScene(ctx) {
     get statusTitle() { return statusText; },
     handleGrab,
     zoomBy,
+    panBy,
     update() { update(); },
     objects: [
       ...GIGAPIXEL_IMAGES.map((im, i) => ({
