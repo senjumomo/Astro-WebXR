@@ -7,11 +7,23 @@
 // apart to zoom; thumbstick or mouse wheel to zoom; the menu has the rest.
 
 import * as THREE from 'three';
-import { TextPanel } from '../ui.js?v=28';
+import { TextPanel } from '../ui.js?v=29';
 
 const HUBBLE = 'https://cdn.esahubble.org/archives/images/zoomable/';
 const WEBB = 'https://cdn.esawebb.org/archives/images/zoomable/';
+// Roman's first images are Deep Zoom pyramids on STScI's servers, which only
+// let STScI's own viewer read them; wsrv.nl (an open-source image proxy) relays
+// the tiles with the cross-origin header WebGL needs.
+const ROMAN = 'https://wsrv.nl/?q=92&output=jpg&url=stsci-opo.org/STScI-';
+const ROMAN_CREDIT = 'NASA, STScI';
+const roman = (id, w, h, title, note, fmt = 'jpg') => ({ id, dzi: true, fmt, base: ROMAN, w, h, title, note: `Roman · ${note}`, credit: ROMAN_CREDIT, group: 'Roman Space Telescope · first images' });
 export const GIGAPIXEL_IMAGES = [
+  roman('01M8S7KHFSSGZG3Y26GBBRKDS8', 97501, 107819, 'Milky Way Core', '10.5 gigapixels · 300 million stars'),
+  roman('01M8PTVR3M16AVNEX6S6D1HV45', 55320, 57844, 'Orion Nebula', 'eight fields of view stitched together'),
+  roman('01M84PD57MCHYM3B4JF4878WPS', 52205, 31171, 'Large Magellanic Cloud', 'a satellite galaxy of our Milky Way'),
+  roman('01M8T3MQVVB82KNJ2RBHKEM0ND', 45680, 28406, 'Carina Nebula Complex', 'a billion-pixel star field'),
+  roman('01M8G3A09A2C9YBP30DJNDAQNK', 31000, 21000, 'Abell 3128', 'a galaxy cluster 800 million light-years away'),
+  roman('01M89HW1PJ88FH3T7X9EATNR95', 30237, 19976, 'Fornax A', 'a galactic odd couple, 65 million light-years away', 'png'),
   { id: 'heic1502a', base: HUBBLE, w: 69536, h: 22230, title: 'Andromeda Galaxy', short: 'Andromeda', note: 'Hubble · 1.5 gigapixels · over 100 million stars', credit: 'NASA, ESA, J. Dalcanton, B.F. Williams, L.C. Johnson (University of Washington), the PHAT team, R. Gendler' },
   { id: 'heic2501a', base: HUBBLE, w: 42208, h: 9870, title: 'Andromeda panorama (2025)', short: 'Andromeda 2025', note: 'Hubble · the largest photomosaic of Andromeda', credit: 'NASA, ESA, B.F. Williams (University of Washington), Z. Chen, L.C. Johnson, D. Lang' },
   { id: 'heic0707a', base: HUBBLE, w: 29566, h: 14321, title: 'Carina Nebula', note: 'Hubble · star birth in the extreme', credit: 'NASA, ESA, N. Smith (University of California, Berkeley), The Hubble Heritage Team (STScI/AURA)' },
@@ -101,6 +113,8 @@ export function createGigapixelScene(ctx) {
     let w = img.w, h = img.h;
     for (;;) { levels.unshift({ w, h }); if (w <= TILE && h <= TILE) break; w = Math.ceil(w / 2); h = Math.ceil(h / 2); }
     let offset = 0;
+    const maxN = Math.ceil(Math.log2(Math.max(img.w, img.h)));
+    levels.forEach((l, i) => { l.n = img.dzi ? maxN - (levels.length - 1 - i) : i; });
     for (const l of levels) { l.cols = Math.ceil(l.w / TILE); l.rows = Math.ceil(l.h / TILE); l.offset = offset; offset += l.cols * l.rows; }
     // Base: the finest level with at most 4x3 tiles, loaded first and always drawn.
     baseLevel = 0;
@@ -130,6 +144,7 @@ export function createGigapixelScene(ctx) {
 
   function tileUrl(L, x, y) {
     const l = levels[L];
+    if (img.dzi) return `${img.base}${img.id}/manifest_files/${l.n}/${x}_${y}.${img.fmt}`;
     const group = Math.floor((l.offset + y * l.cols + x) / 256);
     return `${img.base}${img.id}/TileGroup${group}/${L}-${x}-${y}.jpg`;
   }
@@ -171,7 +186,8 @@ export function createGigapixelScene(ctx) {
     const x0 = Math.max(0, Math.floor((view.cx - vw / 2) / kx / TILE)), x1 = Math.min(l.cols - 1, Math.floor((view.cx + vw / 2) / kx / TILE));
     const y0 = Math.max(0, Math.floor((view.cy - vh / 2) / ky / TILE)), y1 = Math.min(l.rows - 1, Math.floor((view.cy + vh / 2) / ky / TILE));
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-      fn(x, y, x * TILE * kx, y * TILE * ky, Math.min((x + 1) * TILE, l.w) * kx, Math.min((y + 1) * TILE, l.h) * ky);
+      const o = img.dzi ? 1 : 0; // Deep Zoom tiles carry a 1-pixel overlap on inner edges
+      fn(x, y, (x * TILE - (x ? o : 0)) * kx, (y * TILE - (y ? o : 0)) * ky, Math.min((x + 1) * TILE + o, l.w) * kx, Math.min((y + 1) * TILE + o, l.h) * ky);
     }
   }
 
@@ -300,8 +316,8 @@ export function createGigapixelScene(ctx) {
     update() { update(); },
     objects: [
       ...GIGAPIXEL_IMAGES.map((im, i) => ({
-        id: im.id, label: im.short || im.title, group: 'Images', perRow: 5,
-        thumb: `${im.base.replace('zoomable/', 'thumb300y/')}${im.id}.jpg`,
+        id: im.id, label: im.short || im.title, group: im.group || 'Hubble & Webb', perRow: 5,
+        thumb: im.dzi ? `${im.base}${im.id}/manifest_files/8/0_0.${im.fmt}` : `${im.base.replace('zoomable/', 'thumb300y/')}${im.id}.jpg`,
         run: () => setImage(i), active: () => imageIndex === i,
       })),
       { id: 'out', label: 'Zoom out', icon: 'zoomout', group: 'View', run: () => zoomBy(1.6) },

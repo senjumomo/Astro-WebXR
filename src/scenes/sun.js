@@ -3,7 +3,7 @@
 // occasional flare, and the corona streaming out into space.
 
 import * as THREE from 'three';
-import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona, SPOTS } from '../sun.js?v=28';
+import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona, SPOTS } from '../sun.js?v=29';
 
 const R = 0.3;
 
