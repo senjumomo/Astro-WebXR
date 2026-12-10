@@ -75,6 +75,7 @@ export function drawIcon(ctx, name, cx, cy, s, color) {
       if (name === 'zoomin') { ctx.moveTo(-2, -5.5); ctx.lineTo(-2, 1.5); }
       ctx.stroke(); break;
     case 'fit': for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { ctx.beginPath(); ctx.moveTo(x * 9, y * 4); ctx.lineTo(x * 9, y * 8); ctx.lineTo(x * 5, y * 8); ctx.stroke(); } break;
+    case 'clouds': ctx.beginPath(); ctx.arc(-4, 1, 5, Math.PI * 0.5, Math.PI * 1.5); ctx.arc(1, -3, 6, Math.PI, Math.PI * 1.85); ctx.arc(6, 2, 4, -Math.PI * 0.5, Math.PI * 0.5); ctx.closePath(); ctx.stroke(); break;
     case 'clear': ctx.beginPath(); ctx.moveTo(-7, -7); ctx.lineTo(7, 7); ctx.moveTo(7, -7); ctx.lineTo(-7, 7); ctx.stroke(); break;
     default: break;
   }

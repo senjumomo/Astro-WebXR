@@ -7,7 +7,7 @@
 // apart to zoom; thumbstick or mouse wheel to zoom; the menu has the rest.
 
 import * as THREE from 'three';
-import { TextPanel } from '../ui.js?v=30';
+import { TextPanel } from '../ui.js?v=31';
 
 const HUBBLE = 'https://cdn.esahubble.org/archives/images/zoomable/';
 const WEBB = 'https://cdn.esawebb.org/archives/images/zoomable/';

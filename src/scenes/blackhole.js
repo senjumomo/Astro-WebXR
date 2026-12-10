@@ -10,7 +10,7 @@
 // Units inside the shader: the Schwarzschild radius r_s = 1.
 
 import * as THREE from 'three';
-import { makeBlackHoleExtras } from './bhextras.js?v=30';
+import { makeBlackHoleExtras } from './bhextras.js?v=31';
 
 const S = 0.03;          // metres per Schwarzschild radius
 const R_IN = 2.6;        // disk inner edge (r_s); the ISCO is 3 r_s
@@ -71,7 +71,11 @@ export function createBlackHoleScene(ctx) {
   };
   // Things to add: a star to tear apart, a companion, orbiting stars, a probe.
   const extras = makeBlackHoleExtras(ctx, { parent: tilt, uniforms: hole.uniforms, baseBright: GARGANTUA.bright });
-  scene.objects = extras.objects;
+  scene.objects = [...extras.objects, {
+    id: 'clouds', label: 'Clouds', icon: 'clouds', group: 'Show',
+    run: () => { hole.uniforms.uClouds.value = hole.uniforms.uClouds.value > 0.5 ? 0 : 1; },
+    active: () => hole.uniforms.uClouds.value > 0.5,
+  }];
 
   const spots = [
     [new THREE.Vector3(0, -0.6 * S, 2.2 * S), {
@@ -147,6 +151,7 @@ export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = t
     uSkyMap: { value: null },
     uDirToSky: { value: new THREE.Matrix3() },
     uNoise: { value: noiseTexture() },
+    uClouds: { value: CLOUDS && ctx.clouds !== false ? 1 : 0 },
   };
 
   const mat = new THREE.ShaderMaterial({
@@ -166,6 +171,7 @@ export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = t
       uniform mat3 uDirToSky;
       uniform vec3 uHot, uWarm, uCool;
       uniform float uBright;
+      uniform float uClouds;
       varying vec3 vLocal;
       varying vec3 vCam;
       const float RIN = ${R_IN.toFixed(2)};
@@ -294,7 +300,7 @@ export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = t
             float dt = clamp(${HIGH ? '0.04' : '0.07'} * r * r / (r + 1.5), ${HIGH ? '0.012' : '0.02'}, 0.9);
             ${CLOUDS ? `
             float rcs = length(p.xz);
-            if (rcs < CL_ROUT + 0.5 && abs(p.y) < 0.13 * rcs + 0.6) dt = min(dt, ${HIGH ? '0.11' : '0.3'});` : ''}
+            if (uClouds > 0.5 && rcs < CL_ROUT + 0.5 && abs(p.y) < 0.13 * rcs + 0.6) dt = min(dt, ${HIGH ? '0.11' : '0.3'});` : ''}
             float r2 = r * r;
             vec3 a0 = -1.5 * h2 * p / (r2 * r2 * r);
             vec3 pn = p + v * dt + 0.5 * a0 * dt * dt;
@@ -305,7 +311,7 @@ export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = t
             ${CLOUDS ? `
             vec3 pm = mix(p, pn, jit);
             float rc = length(pm.xz);
-            if (rc > CL_RIN && rc < CL_ROUT && abs(pm.y) < 0.2 * rc + 0.3) {
+            if (uClouds > 0.5 && rc > CL_RIN && rc < CL_ROUT && abs(pm.y) < 0.2 * rc + 0.3) {
               vec4 cc = cloud(pm, rc, dt);
               col += (1.0 - alpha) * cc.rgb;
               alpha += (1.0 - alpha) * cc.a;

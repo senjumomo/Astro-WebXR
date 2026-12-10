@@ -3,25 +3,25 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=30';
-import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=30';
+} from './bodies.js?v=31';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=31';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
   makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
-} from './materials.js?v=30';
-import { Button, Card, TextPanel, GlassPanel, makeLabel } from './ui.js?v=30';
-import { Bloom } from './bloom.js?v=30';
-import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=30';
-import { createGalaxyScene } from './scenes/galaxy.js?v=30';
-import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=30';
-import { createAndromedaScene } from './scenes/andromeda.js?v=30';
-import { createSupernovaScene } from './scenes/supernova.js?v=30';
-import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=30';
-import { createSunScene, drawSunThumb } from './scenes/sun.js?v=30';
-import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=30';
-import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=30';
-import { createGigapixelScene, drawGigapixelThumb } from './scenes/gigapixel.js?v=30';
+} from './materials.js?v=31';
+import { Button, Card, TextPanel, GlassPanel, makeLabel } from './ui.js?v=31';
+import { Bloom } from './bloom.js?v=31';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=31';
+import { createGalaxyScene } from './scenes/galaxy.js?v=31';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=31';
+import { createAndromedaScene } from './scenes/andromeda.js?v=31';
+import { createSupernovaScene } from './scenes/supernova.js?v=31';
+import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=31';
+import { createSunScene, drawSunThumb } from './scenes/sun.js?v=31';
+import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=31';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=31';
+import { createGigapixelScene, drawGigapixelThumb } from './scenes/gigapixel.js?v=31';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
@@ -630,6 +630,7 @@ const sceneCtx = {
   version: ASSET_VERSION, loadTexture, makeLabel, makePoints, makePointsMaterial, PointBuffer, fbm, glowBlend,
   makeHotspot, glowTexture, makeEarthMaterial, makeAtmosphere, surfaceMaterial, planetTexture, heliocentric,
   sharedUniforms, quality: QUALITY, bloom, onSceneBuilt: () => {},
+  clouds: gfx.clouds !== 'off',
 };
 const SCENE_LIST = [
   { id: 'solar', make: () => solarScene },
@@ -1581,6 +1582,11 @@ for (const sel of document.querySelectorAll('#gfx select')) {
     gfx[key] = sel.value;
     try { localStorage.setItem(GFX_KEY, JSON.stringify(gfx)); } catch {}
     if (key === 'quality') location.reload();
+    if (key === 'clouds') {
+      sceneCtx.clouds = sel.value !== 'off';
+      const c = builtScenes.get('blackhole')?.objects?.find((o) => o.id === 'clouds');
+      if (c && c.active() !== sceneCtx.clouds) c.run();
+    }
     if (key === 'bloom') bloom.enabled = sel.value === 'on' ? true : sel.value === 'off' ? false : HIGH;
     if (key === 'foveation' && renderer.xr.isPresenting) renderer.xr.setFoveation(foveationFor(activeScene));
   });
