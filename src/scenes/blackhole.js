@@ -10,7 +10,7 @@
 // Units inside the shader: the Schwarzschild radius r_s = 1.
 
 import * as THREE from 'three';
-import { makeBlackHoleExtras } from './bhextras.js?v=29';
+import { makeBlackHoleExtras } from './bhextras.js?v=30';
 
 const S = 0.03;          // metres per Schwarzschild radius
 const R_IN = 2.6;        // disk inner edge (r_s); the ISCO is 3 r_s
@@ -24,7 +24,7 @@ export function createBlackHoleScene(ctx) {
   tilt.rotation.z = -0.06;
   root.add(tilt);
 
-  const hole = makeBlackHole(ctx, { scale: S });
+  const hole = makeBlackHole(ctx, { scale: S, clouds: true });
   const volume = hole.volume;
   tilt.add(volume);
 
@@ -128,10 +128,15 @@ function noiseTexture() {
   return noiseTex;
 }
 
-export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = true } = {}) {
+export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = true, clouds = false } = {}) {
   // High quality (a PC GPU): 4 rays per pixel, finer integration steps and an
   // extra octave of filaments. Standard (the headset) is unchanged.
   const HIGH = ctx.quality === 'high';
+  // Clouds: a thick, turbulent layer of dusty gas around the disk, marched
+  // along the same bent rays so it is lensed too. High quality steps finely
+  // with four octaves of noise; Standard (the headset) takes coarse steps
+  // with two, hiding the coarseness with a per-pixel jitter.
+  const CLOUDS = clouds;
   const uniforms = {
     uHot: { value: new THREE.Color(...palette.hot) },
     uWarm: { value: new THREE.Color(...palette.warm) },
@@ -219,6 +224,41 @@ export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = t
         return vec4(col * I * uBright * edge, a);
       }
 
+      ${CLOUDS ? `
+      const float CL_RIN = RIN * 1.05, CL_ROUT = 13.2;
+      float cloudNoise(float r, float phi, float y) {
+        vec3 q = vec3(cos(phi) * r, y * 1.7, sin(phi) * r) * 0.85;
+        ${HIGH
+          ? 'return vnoise(q) * 0.52 + vnoise(q * 2.3 + 3.1) * 0.27 + vnoise(q * 5.2 + 7.7) * 0.14 + vnoise(q * 11.3 + 1.9) * 0.07;'
+          : 'return vnoise(q) * 0.64 + vnoise(q * 2.3 + 3.1) * 0.36;'}
+      }
+      // Premultiplied colour and opacity of the cloud over a step of length ds.
+      vec4 cloud(vec3 pm, float rc, float ds) {
+        float H = 0.13 * rc + 0.12;                    // flares outwards
+        float yh = pm.y / H;
+        float prof = exp(-yh * yh * 2.2);
+        float radial = smoothstep(CL_RIN, RIN * 2.8, rc) * (1.0 - smoothstep(ROUT * 0.7, CL_ROUT, rc));
+        if (prof * radial < 0.02) return vec4(0.0);
+        float phi = atan(pm.z, pm.x);
+        float omega = 1.8 * pow(rc, -1.5);
+        float T = 30.0;
+        float t1 = mod(uT, T), t2 = mod(uT + T * 0.5, T);
+        float w = abs(t1 / T * 2.0 - 1.0);
+        float n = mix(cloudNoise(rc, phi - omega * t1, pm.y), cloudNoise(rc + 5.3, phi - omega * t2, pm.y), w);
+        // Puffy: denser cores, thinning to wisps at the top and bottom.
+        float thr = 0.36 + 0.3 * (1.0 - prof);
+        float dens = smoothstep(thr, thr + 0.28, n) * radial;
+        if (dens < 0.003) return vec4(0.0);
+        float a = 1.0 - exp(-dens * ${HIGH ? '2.6' : '2.4'} * ds);
+        // Lit by the inner disk: bright near it, dusky brown further out; thin
+        // edges catch more light than the dense, self-shadowed cores.
+        float light = clamp(pow(RIN * 2.2 / rc, 1.4), 0.0, 2.5);
+        float edge = 0.4 + 0.85 * (1.0 - smoothstep(0.0, 0.9, dens));
+        vec3 dust = vec3(0.30, 0.16, 0.07);
+        vec3 col = mix(dust, uWarm, clamp(light * 0.55, 0.0, 1.0)) * light * edge * uBright * 0.42;
+        return vec4(col * a, a);
+      }` : ''}
+
       vec3 skyColour(vec3 d) {
         vec3 s = normalize(uDirToSky * d);
         float theta = acos(clamp(s.y, -1.0, 1.0));
@@ -247,10 +287,14 @@ export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = t
 
         // Rays that pass far outside the disk barely bend: skip the march.
         if (impact < ROUT + 1.5) {
-          for (int i = 0; i < ${HIGH ? 420 : 220}; i++) {
+          ${CLOUDS ? 'float jit = hash13(rd * 4096.0 + 0.37);' : ''}
+          for (int i = 0; i < ${CLOUDS ? (HIGH ? 700 : 300) : HIGH ? 420 : 220}; i++) {
             float r = length(p);
             if (r < 1.0) { captured = true; break; }
             float dt = clamp(${HIGH ? '0.04' : '0.07'} * r * r / (r + 1.5), ${HIGH ? '0.012' : '0.02'}, 0.9);
+            ${CLOUDS ? `
+            float rcs = length(p.xz);
+            if (rcs < CL_ROUT + 0.5 && abs(p.y) < 0.13 * rcs + 0.6) dt = min(dt, ${HIGH ? '0.11' : '0.3'});` : ''}
             float r2 = r * r;
             vec3 a0 = -1.5 * h2 * p / (r2 * r2 * r);
             vec3 pn = p + v * dt + 0.5 * a0 * dt * dt;
@@ -258,6 +302,14 @@ export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = t
             float rn2 = rn * rn;
             vec3 a1 = -1.5 * h2 * pn / (rn2 * rn2 * rn);
             v += 0.5 * (a0 + a1) * dt;
+            ${CLOUDS ? `
+            vec3 pm = mix(p, pn, jit);
+            float rc = length(pm.xz);
+            if (rc > CL_RIN && rc < CL_ROUT && abs(pm.y) < 0.2 * rc + 0.3) {
+              vec4 cc = cloud(pm, rc, dt);
+              col += (1.0 - alpha) * cc.rgb;
+              alpha += (1.0 - alpha) * cc.a;
+            }` : ''}
             // Crossing the disk plane?
             if (p.y * pn.y <= 0.0 && p.y != pn.y) {
               vec3 q = mix(p, pn, p.y / (p.y - pn.y));
