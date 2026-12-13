@@ -3,25 +3,25 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=33';
-import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=33';
+} from './bodies.js?v=34';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=34';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
   makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
-} from './materials.js?v=33';
-import { Button, Card, TextPanel, GlassPanel, makeLabel } from './ui.js?v=33';
-import { Bloom } from './bloom.js?v=33';
-import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=33';
-import { createGalaxyScene } from './scenes/galaxy.js?v=33';
-import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=33';
-import { createAndromedaScene } from './scenes/andromeda.js?v=33';
-import { createSupernovaScene } from './scenes/supernova.js?v=33';
-import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=33';
-import { createSunScene, drawSunThumb } from './scenes/sun.js?v=33';
-import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=33';
-import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=33';
-import { createGigapixelScene, drawGigapixelThumb } from './scenes/gigapixel.js?v=33';
+} from './materials.js?v=34';
+import { Button, Card, TextPanel, GlassPanel, makeLabel, drawIcon } from './ui.js?v=34';
+import { Bloom } from './bloom.js?v=34';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=34';
+import { createGalaxyScene } from './scenes/galaxy.js?v=34';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=34';
+import { createAndromedaScene } from './scenes/andromeda.js?v=34';
+import { createSupernovaScene } from './scenes/supernova.js?v=34';
+import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=34';
+import { createSunScene, drawSunThumb } from './scenes/sun.js?v=34';
+import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=34';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=34';
+import { createGigapixelScene, drawGigapixelThumb } from './scenes/gigapixel.js?v=34';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
@@ -709,6 +709,7 @@ function showScene(next, id) {
   document.querySelectorAll('[data-scene]').forEach((el) => el.classList.toggle('active', el.dataset.scene === id));
   buttons.today.set({ label: next.timeBased ? 'Today' : (next.action?.label ?? '—'), icon: next.timeBased ? 'today' : 'action', disabled: !next.timeBased && !next.action });
   layoutPanel(next);
+  if (typeof buildDock === 'function') buildDock(next);
   next.onEnter?.();
   statusKey = '';
   pickerOpen(false);
@@ -908,6 +909,7 @@ function updateStatus() {
     title = sc.statusTitle || sc.title;
   }
   syncObjectButtons();
+  syncDock(sc, title, speedText);
   const key = title + speedText;
   if (key === statusKey) return;
   statusKey = key;
@@ -1133,8 +1135,15 @@ function recenter() {
     system.position.copy(DEFAULT_POS);
     system.scale.setScalar(1);
     const R = sc.radius;
-    camera.position.set(0, DEFAULT_POS.y + (table ? R * 0.95 : R * 0.15), table ? R * 1.85 : R * 2.3);
+    // A tall phone screen is narrow: step back so the whole scene fits across,
+    // and aim a little low so it sits above the control bar.
+    const fit = IS_MOBILE ? Math.min(Math.max(0.7 / camera.aspect, 1), 1.5) : 1;
+    camera.position.set(0, DEFAULT_POS.y + (table ? R * 0.95 : R * 0.15) * fit, (table ? R * 1.85 : R * 2.3) * fit);
     controls.target.copy(DEFAULT_POS);
+    if (IS_MOBILE && camera.aspect < 1) {
+      controls.target.y -= R * 0.1 * fit;
+      camera.position.y -= R * 0.1 * fit;
+    }
     controls.update();
   } else {
     const cam = renderer.xr.getCamera();
@@ -1604,6 +1613,106 @@ for (const sel of document.querySelectorAll('#gfx select')) {
     }
     if (key === 'bloom') bloom.enabled = sel.value === 'on' ? true : sel.value === 'off' ? false : HIGH;
     if (key === 'foveation' && renderer.xr.isPresenting) renderer.xr.setFoveation(foveationFor(activeScene));
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Phone controls: on a phone or tablet (not in XR) the floating 3D panel is
+// hidden and the same buttons sit in an HTML bar along the bottom.
+// ---------------------------------------------------------------------------
+const dock = document.createElement('div');
+dock.id = 'dock';
+dock.hidden = !IS_MOBILE;
+document.body.appendChild(dock);
+if (IS_MOBILE) document.body.classList.add('mobile');
+const iconCache = new Map();
+function iconURL(name) {
+  if (!name) return null;
+  if (!iconCache.has(name)) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 48;
+    drawIcon(c.getContext('2d'), name, 24, 24, 34, '#ffffff');
+    iconCache.set(name, c.toDataURL());
+  }
+  return iconCache.get(name);
+}
+let dockItems = []; // { el, button?, obj? }
+function dockButton(label, icon, onClick, thumb) {
+  const el = document.createElement('button');
+  el.className = thumb ? 'dock-btn thumb' : 'dock-btn';
+  if (thumb) el.style.backgroundImage = `url("${thumb}")`;
+  else if (icon) { const i = document.createElement('img'); i.src = iconURL(icon); i.alt = ''; el.appendChild(i); }
+  const t = document.createElement('span');
+  t.textContent = label;
+  el.appendChild(t);
+  el.addEventListener('click', onClick);
+  return el;
+}
+function buildDock(sc) {
+  if (!IS_MOBILE) return;
+  dock.replaceChildren();
+  dockItems = [];
+  const head = document.createElement('div');
+  head.className = 'dock-head';
+  head.innerHTML = '<small></small><strong></strong>';
+  dock.appendChild(head);
+  const row = (cls) => { const r = document.createElement('div'); r.className = 'dock-row ' + (cls || ''); dock.appendChild(r); return r; };
+  const main = row();
+  if (sc.id === 'gigapixel') main.hidden = true;
+  // Pictures have no clock, labels or guides; their View row has the rest.
+  const still = sc.id === 'gigapixel';
+  const list = still ? []
+    : [buttons.slower, buttons.pause, buttons.faster, ...(sc.timeBased || sc.action ? [buttons.today] : []), buttons.labels, buttons.guides, buttons.recenter];
+  for (const b of list) {
+    const el = dockButton(b.label, b.icon, () => b.action());
+    main.appendChild(el);
+    dockItems.push({ el, button: b });
+  }
+  const objs = sc.objects || [];
+  for (const group of [...new Set(objs.map((o) => o.group))]) {
+    const cap = document.createElement('div');
+    cap.className = 'dock-cap';
+    cap.textContent = group || sc.objectsCaption || 'Add to the scene';
+    dock.appendChild(cap);
+    const r = row('scroll');
+    for (const obj of objs.filter((o) => o.group === group)) {
+      const el = dockButton(obj.label, obj.icon, () => obj.run(), obj.thumb);
+      r.appendChild(el);
+      dockItems.push({ el, obj });
+    }
+  }
+  statusKeyDock = '';
+}
+let statusKeyDock = '';
+function syncDock(sc, title, speedText) {
+  if (!IS_MOBILE) return;
+  controlPanel.visible = renderer.xr.isPresenting;
+  for (const it of dockItems) {
+    const on = it.button ? it.button.active : !!(it.obj.active?.() || it.obj.busy?.());
+    if (it.el.classList.contains('on') !== on) it.el.classList.toggle('on', on);
+    if (it.button && it.el.lastChild.textContent !== it.button.label) {
+      it.el.lastChild.textContent = it.button.label;
+      const img = it.el.querySelector('img');
+      if (img && it.button.icon) img.src = iconURL(it.button.icon);
+    }
+  }
+  const key = sc.id + title + speedText;
+  if (key === statusKeyDock) return;
+  statusKeyDock = key;
+  const head = dock.querySelector('.dock-head');
+  if (!head) return;
+  head.firstChild.textContent = sc.id === 'gigapixel' ? sc.title : `${sc.title} · ${speedText}`;
+  head.firstChild.style.color = paused ? '#ffd27a' : sc.accent || '#9fc2ff';
+  head.lastChild.textContent = title;
+}
+if (IS_MOBILE) {
+  // Image credits move into the menu, small.
+  const credit = document.getElementById('credit');
+  credit.classList.add('in-menu');
+  document.getElementById('overlay').appendChild(credit);
+  // Start with the menu open; picking a scene folds it away.
+  document.getElementById('scene-chips').addEventListener('click', (e) => {
+    if (e.target.closest('button') && !document.body.classList.contains('panel-folded')) panelToggle.click();
   });
 }
 
