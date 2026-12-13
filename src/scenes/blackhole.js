@@ -10,7 +10,7 @@
 // Units inside the shader: the Schwarzschild radius r_s = 1.
 
 import * as THREE from 'three';
-import { makeBlackHoleExtras } from './bhextras.js?v=31';
+import { makeBlackHoleExtras } from './bhextras.js?v=32';
 
 const S = 0.03;          // metres per Schwarzschild radius
 const R_IN = 2.6;        // disk inner edge (r_s); the ISCO is 3 r_s
@@ -232,14 +232,21 @@ export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = t
 
       ${CLOUDS ? `
       const float CL_RIN = RIN * 1.05, CL_ROUT = 13.2;
-      float cloudNoise(float r, float phi, float y) {
+      // lod 0: all layers; higher lod drops the finest layers (far away they are
+      // smaller than a pixel) and adds their average so the density stays the same.
+      float cloudNoise(float r, float phi, float y, float lod) {
         vec3 q = vec3(cos(phi) * r, y * 1.7, sin(phi) * r) * 0.85;
         ${HIGH
-          ? 'return vnoise(q) * 0.52 + vnoise(q * 2.3 + 3.1) * 0.27 + vnoise(q * 5.2 + 7.7) * 0.14 + vnoise(q * 11.3 + 1.9) * 0.07;'
-          : 'return vnoise(q) * 0.64 + vnoise(q * 2.3 + 3.1) * 0.36;'}
+          ? `float n = vnoise(q) * 0.52 + vnoise(q * 2.3 + 3.1) * 0.27;
+        n += lod < 1.5 ? vnoise(q * 5.2 + 7.7) * 0.14 : 0.07;
+        n += lod < 0.5 ? vnoise(q * 11.3 + 1.9) * 0.07 : 0.035;
+        return n;`
+          : `float n = vnoise(q) * 0.64;
+        n += lod < 1.5 ? vnoise(q * 2.3 + 3.1) * 0.36 : 0.18;
+        return n;`}
       }
       // Premultiplied colour and opacity of the cloud over a step of length ds.
-      vec4 cloud(vec3 pm, float rc, float ds) {
+      vec4 cloud(vec3 pm, float rc, float ds, float lod) {
         float H = 0.13 * rc + 0.12;                    // flares outwards
         float yh = pm.y / H;
         float prof = exp(-yh * yh * 2.2);
@@ -250,7 +257,7 @@ export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = t
         float T = 30.0;
         float t1 = mod(uT, T), t2 = mod(uT + T * 0.5, T);
         float w = abs(t1 / T * 2.0 - 1.0);
-        float n = mix(cloudNoise(rc, phi - omega * t1, pm.y), cloudNoise(rc + 5.3, phi - omega * t2, pm.y), w);
+        float n = mix(cloudNoise(rc, phi - omega * t1, pm.y, lod), cloudNoise(rc + 5.3, phi - omega * t2, pm.y, lod), w);
         // Puffy: denser cores, thinning to wisps at the top and bottom.
         float thr = 0.36 + 0.3 * (1.0 - prof);
         float dens = smoothstep(thr, thr + 0.28, n) * radial;
@@ -293,14 +300,14 @@ export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = t
 
         // Rays that pass far outside the disk barely bend: skip the march.
         if (impact < ROUT + 1.5) {
-          ${CLOUDS ? 'float jit = hash13(rd * 4096.0 + 0.37);' : ''}
+          ${CLOUDS ? 'float jit = hash13(rd * 4096.0 + 0.37); bool inCloud = true;' : ''}
           for (int i = 0; i < ${CLOUDS ? (HIGH ? 700 : 300) : HIGH ? 420 : 220}; i++) {
             float r = length(p);
             if (r < 1.0) { captured = true; break; }
             float dt = clamp(${HIGH ? '0.04' : '0.07'} * r * r / (r + 1.5), ${HIGH ? '0.012' : '0.02'}, 0.9);
             ${CLOUDS ? `
             float rcs = length(p.xz);
-            if (uClouds > 0.5 && rcs < CL_ROUT + 0.5 && abs(p.y) < 0.13 * rcs + 0.6) dt = min(dt, ${HIGH ? '0.11' : '0.3'});` : ''}
+            if (uClouds > 0.5 && rcs < CL_ROUT + 0.5 && abs(p.y) < 0.13 * rcs + 0.6) dt = min(dt, inCloud ? ${HIGH ? '0.11' : '0.3'} : ${HIGH ? '0.32' : '0.5'});` : ''}
             float r2 = r * r;
             vec3 a0 = -1.5 * h2 * p / (r2 * r2 * r);
             vec3 pn = p + v * dt + 0.5 * a0 * dt * dt;
@@ -312,10 +319,14 @@ export function makeBlackHole(ctx, { scale = S, palette = GARGANTUA, lensSky = t
             vec3 pm = mix(p, pn, jit);
             float rc = length(pm.xz);
             if (uClouds > 0.5 && rc > CL_RIN && rc < CL_ROUT && abs(pm.y) < 0.2 * rc + 0.3) {
-              vec4 cc = cloud(pm, rc, dt);
+              float dist = length(pm - ro);
+              vec4 cc = cloud(pm, rc, dt, dist < 12.0 ? 0.0 : dist < 20.0 ? 1.0 : 2.0);
+              // Small steps only while inside cloud; bigger ones through the gaps.
+              inCloud = cc.a > 0.0;
               col += (1.0 - alpha) * cc.rgb;
               alpha += (1.0 - alpha) * cc.a;
-            }` : ''}
+              if (alpha > 0.985) break;   // solid: nothing behind can show
+            } else inCloud = true;` : ''}
             // Crossing the disk plane?
             if (p.y * pn.y <= 0.0 && p.y != pn.y) {
               vec3 q = mix(p, pn, p.y / (p.y - pn.y));
