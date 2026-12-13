@@ -3,25 +3,25 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import {
   PLANETS, SUN, MOON, CHARON, DEG, J2000, dateToJD, jdToDate, heliocentric, orbitPath, compress,
   displayRadius, displayDistance, SUN_RADIUS, SYSTEM_RADIUS,
-} from './bodies.js?v=32';
-import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=32';
+} from './bodies.js?v=33';
+import { planetTexture, saturnRingTexture, glowTexture, fbm } from './textures.js?v=33';
 import {
   loadTexture, loadingManager, setMaxAnisotropy, sharedUniforms, ringUniforms,
   makeSunMaterial, makeCorona, makeAtmosphere, makeEarthMaterial, addRingShadow, makeRingMaterial,
   makePoints, makePointsMaterial, PointBuffer, glowBlend, ASSET_VERSION,
-} from './materials.js?v=32';
-import { Button, Card, TextPanel, GlassPanel, makeLabel } from './ui.js?v=32';
-import { Bloom } from './bloom.js?v=32';
-import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=32';
-import { createGalaxyScene } from './scenes/galaxy.js?v=32';
-import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=32';
-import { createAndromedaScene } from './scenes/andromeda.js?v=32';
-import { createSupernovaScene } from './scenes/supernova.js?v=32';
-import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=32';
-import { createSunScene, drawSunThumb } from './scenes/sun.js?v=32';
-import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=32';
-import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=32';
-import { createGigapixelScene, drawGigapixelThumb } from './scenes/gigapixel.js?v=32';
+} from './materials.js?v=33';
+import { Button, Card, TextPanel, GlassPanel, makeLabel } from './ui.js?v=33';
+import { Bloom } from './bloom.js?v=33';
+import { createEarthScene, drawEarthThumb } from './scenes/earth.js?v=33';
+import { createGalaxyScene } from './scenes/galaxy.js?v=33';
+import { createNebulaScene, CARINA, PILLARS } from './scenes/nebula.js?v=33';
+import { createAndromedaScene } from './scenes/andromeda.js?v=33';
+import { createSupernovaScene } from './scenes/supernova.js?v=33';
+import { createQuasarScene, drawQuasarThumb } from './scenes/quasar.js?v=33';
+import { createSunScene, drawSunThumb } from './scenes/sun.js?v=33';
+import { makePhotosphereMaterial, makeChromosphere, makeProminences, makeSunCorona } from './sun.js?v=33';
+import { createBlackHoleScene, drawBlackHoleThumb } from './scenes/blackhole.js?v=33';
+import { createGigapixelScene, drawGigapixelThumb } from './scenes/gigapixel.js?v=33';
 
 // ---------------------------------------------------------------------------
 // Renderer, scene, desktop camera
@@ -56,7 +56,11 @@ const SPACE_BG = new THREE.Color(0x010207);
 // or Edge on a PC, streaming through Virtual Desktop, Air Link or SteamVR)
 // renders on the computer's GPU.
 const STANDALONE_PARAM = new URLSearchParams(location.search).get('standalone'); // testing override
-const IS_STANDALONE = STANDALONE_PARAM ? STANDALONE_PARAM === '1' : /OculusBrowser|Quest|Pico|Wolvic/i.test(navigator.userAgent);
+// The Android app loads the page with ?app=android: a phone, so no XR and a mobile GPU.
+const IS_APP = new URLSearchParams(location.search).has('app');
+const IS_MOBILE = IS_APP || /Android|iPhone|iPad/i.test(navigator.userAgent);
+const IS_STANDALONE = STANDALONE_PARAM ? STANDALONE_PARAM === '1' : (IS_MOBILE || /OculusBrowser|Quest|Pico|Wolvic/i.test(navigator.userAgent));
+if (IS_APP) document.body.classList.add('app');
 let sessionMode = null; // 'immersive-ar' | 'immersive-vr' while in a session
 
 // Graphics settings chosen on the landing page, kept on this device.
@@ -1277,7 +1281,18 @@ renderer.domElement.addEventListener('webglcontextlost', (e) => {
   e.preventDefault();
   reportProblem('The graphics context was lost (the GPU reset or switched). Reload the page; on a laptop, set the browser to use the high-performance GPU in Windows Graphics settings.');
 });
-if (navigator.xr) {
+// A button to fold the panel away and look at the scene, mainly for phones.
+const panelToggle = document.createElement('button');
+panelToggle.id = 'panel-toggle';
+panelToggle.textContent = 'Hide menu';
+panelToggle.addEventListener('click', () => {
+  const folded = document.body.classList.toggle('panel-folded');
+  panelToggle.textContent = folded ? 'Menu' : 'Hide menu';
+});
+document.body.appendChild(panelToggle);
+if (IS_APP) {
+  statusText.textContent = 'Drag to turn the view, pinch to zoom, tap a planet to select it. Tap “Hide menu” to see the whole scene.';
+} else if (navigator.xr) {
   Promise.all([
     navigator.xr.isSessionSupported('immersive-ar').catch(() => false),
     navigator.xr.isSessionSupported('immersive-vr').catch(() => false),

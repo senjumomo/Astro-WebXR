@@ -66,3 +66,17 @@ dd { margin: 0; color: #a9b2cc; }
 #gfx label { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 6px 0; font-size: 13px; }
 #gfx select { background: #1a1f33; color: #e6e9f5; border: 1px solid #3a4260; border-radius: 6px; padding: 4px 6px; font: inherit; }
 #gfx .hint { font-size: 11px; color: #8a93ad; margin: 6px 0 0; }
+
+/* Fold-away panel (phones and the Android app) */
+#panel-toggle {
+  position: fixed; right: 12px; top: 12px; z-index: 5; padding: 8px 14px; border-radius: 999px;
+  font: 600 13px system-ui, sans-serif; color: #cfe0ff; cursor: pointer;
+  background: rgba(10, 12, 24, 0.78); border: 1px solid rgba(255, 255, 255, 0.18);
+}
+body.panel-folded #overlay { display: none; }
+body.app #enter, body.app #enter-vr { display: none; }
+#overlay { max-height: calc(100vh - 64px); overflow-y: auto; }
+/* On a phone the image credits sit under the panel: show them when it is folded away. */
+@media (max-width: 520px) {
+  body:not(.panel-folded) #credit { display: none; }
+}
